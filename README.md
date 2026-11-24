@@ -4,30 +4,30 @@ In this project you will build a streaming pipeline that watches a live feed of 
 
 ## The stream
 
-You will be connecting to a remote host to do four different things:
+A single 20-minute stream simulates 24 hours' worth of data (sped up 72x):
 
-1. `/practice` Practice endpoint - a WS:// address for you to test against. You can connect to this as many times as you like.
-2. `/production` Production endpoint - a WS:// address for your tested/graded run. You get exactly **one** run (see below).
-3. `/alert` Alert endpoint - during every round, practice or production, you HTTP POST each alert as soon as your detectors raise it.
-4. `/submit` Submission endpoint - after `EOS` you HTTP POST a short final message. Practice rounds give you feedback (your score); production rounds only confirm receipt.
+- Connect to the `/practice` endpoint to develop your producer and consumer(s).
+- Send fraud alerts to the `/alert` endpoint as they are found.
+- Finalize your round by submitting answers to the `/submit` endpoint. Practice rounds will get feedback on accuracy.
+- Once you have refined your stack, run it ONCE against the `/production` endpoint, submit your fraud alerts and final submission for grading.
 
-### Authentication Token
+### Authentication
 
-An authentication token has been generated for every student. Visit `http://8zbjmo41-data.pods.uvarc.io/token/<your-computing-id>` to retrieve yours.
+An authentication token has been generated for each student. Visit `http://8zbjmo41-data.pods.uvarc.io/token/<your-computing-id>` to retrieve yours.
 
 ### Stream / Endpoint Details
 
-- **Practice server:** `ws://8zbjmo41-data.pods.uvarc.io/practice?token=<your-token>`. Connections without a valid token are refused with HTTP 401. On connect the server sends one `HELLO` message with your student ID and the seconds until the next round starts (see GENERATOR-SCHEMA.md); it is not a data message and is not counted in `EOS.total_events`.
-- **Production server:** `ws://8zbjmo41-data.pods.uvarc.io/production?token=<your-token>`. Production rounds run on the same schedule as practice rounds, as a separate stream. The data is similar to practice but not identical: each production round has a slightly different number of fraud cases and decoys. **You get exactly one production run:**
+- **Practice server:** `ws://8zbjmo41-data.pods.uvarc.io/practice?token=<your-token>`. Connections without a valid token are refused with HTTP 401. On connect the server sends one `HELLO` message with your student ID and the seconds remaining until the next round starts (see GENERATOR-SCHEMA.md); it is not a data message and is not counted in `EOS.total_events`. **You can connect to this as many times as you like.**
+- **Production server:** `ws://8zbjmo41-data.pods.uvarc.io/production?token=<your-token>`. Production rounds run on the same schedule as practice rounds, as a separate stream. The structure is identical to practice (message formats, schedule, connection handling); only the content varies. Each production round has a slightly different number of fraud cases and decoys (up to ±10%), minutes-late events and cardholder notes (up to ±9%), and duplicate deliveries. **You get exactly one production run:**
   - Connect while a production round is *waiting* to start. Your run begins when your connection receives that round's `BOS`. Connecting and disconnecting before the `BOS` does not use your run.
-  - You cannot start a run in the middle of a round. Connecting while a production round is already streaming is refused (HTTP 409) and does not use your run; wait for the next round.
+  - You cannot start a run in the middle of a round. If you connect while a production round is already streaming, your connection waits for the next round, and your run begins with that round's `BOS`.
   - If your connection drops during your run, reconnect right away: you rejoin your own round where the stream is now. Anything sent while you were disconnected is lost.
   - After your round's `EOS`, the server closes your connection. Any later connection is refused (HTTP 403, "you have already used your one production run").
   - One connection per token at a time; a second simultaneous connection is refused (HTTP 409).
   - Only you can send alerts and submit for your production round.
   - **Production closes at 11:59 pm Eastern on Wednesday, December 9.** No production round starts after that time: the last one starts at **11:40 pm Eastern** (04:40 UTC on December 10) and its final submission is due by midnight. After that, `/production` refuses all connections (HTTP 403, "production is closed"). Do not wait for the last round; if something goes wrong there is no later one.
-- A new round starts at **:00, :20 and :40** past every hour (UTC). Each round replays one simulated day of city activity (200,000 swipes from about 3,000 cards, plus 90 free-text cardholder notes) in about 19 real minutes. The message rate grows steadily through the round.
-- When you connect to either the `/practice` or `/production` endpoint you will receive a `HELLO` message with the number of seconds remaining to the next run. On `/production` it also says whether your run is `"unused"` or `"in_progress"` (see GENERATOR-SCHEMA.md).
+- A new round starts at **:00, :20 and :40** past every hour (UTC). Each round replays one simulated day of city activity (200,000 swipes from about 3,000 cards, plus about 90 free-text cardholder notes) in about 19 real minutes. The message rate grows steadily through the round.
+- Both endpoints handle connections the same way. On connect you receive a `HELLO` message naming the round your connection will receive and the seconds until it starts. After that you receive nothing until that round's `BOS`. If you connect while a round is already streaming, you wait for the next round. The exception is a reconnect: if your connection drops during a round whose `BOS` you received, you rejoin that round where the stream is now. On `/production`, `HELLO` also says whether your run is `"unused"` or `"in_progress"` (see GENERATOR-SCHEMA.md).
 - Every round opens with a `BOS` message and closes with an `EOS` message giving the exact number of data messages sent in that round, e.g. `{"type":"EOS","total_events":201080,"swipes":200000,"notes":90,"duplicates":990}` (`total_events` counts duplicate deliveries). Every delayed event is delivered before `EOS`. Write your producer to listen for the `BOS` signal to begin recording a full run until `EOS`.
 - **Nothing is replayed.** If your producer is not connected when a round starts, or drops messages, that data is gone.
 
@@ -45,13 +45,13 @@ The full message format is in `GENERATOR-SCHEMA.md`. The fields you will see mos
 | `event_time` | when the swipe happened or the note was posted (UTC, ms). **This is the clock you work in.** |
 | `note_id`, `text` | (`cardholder_note` only) the note's ID and the cardholder's free text |
 
-## What you build
+## What to build
 
 A stack that starts with `docker compose up` and contains at least:
 
 1. **Producer:** connects to the WebSocket and writes every message, losslessly, to a Kafka topic (for example `swipes`).
 2. **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic.
-3. **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand.
+3. **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand. **You may run more than one consumer.** 
 4. **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)).
 
 You choose how to design your Python modules, topic partitioning, Redis data structures and topic TTLs. You will explain those choices in your Canvas answers.
@@ -80,7 +80,7 @@ Each pattern below has legitimate activity planted next to it that looks similar
 4. **Flush at `EOS`.** Every event has been delivered when `EOS` arrives. Evaluate any windows or partial sequences you are still holding at that point. Some fraud happens late in the simulated day, and you will miss it if you wait for data that will never come.
 5. **Bound your state.** Keep only as much history per key as your longest rule needs, plus an allowance for late data, and expire the rest (for example with Redis TTLs).
 6. **Expect duplicates.** About 0.5% of swipes are delivered twice, the copy arriving a few seconds after the original with the same `txn_id`. Count each `txn_id` once. A duplicated probe or transit tap that is counted twice can push a legitimate card over a threshold and cost you a false positive.
-7. **Alert once per incident.** A single fraud incident can satisfy a rule several times as more swipes arrive. Deduplicate so each incident produces only one alert.
+7. **Alert only once per incident.** A single fraud incident can satisfy a rule several times as more swipes arrive. Deduplicate so each incident produces only one alert.
 
 ---
 
@@ -117,7 +117,7 @@ Notes are free text, so extracting the city and dates reliably is a job for a la
 
 Keep these constraints in mind:
 
-- **Rate limit.** The free account allows **40 requests per minute**, shared across all your calls, so choose when to call wisely. There are 90 notes per round, at no more than about 15 per real minute, so one call per note fits. **Never call the model per swipe.**
+- **Rate limit.** The free account allows **40 requests per minute**, shared across all your calls, so choose when to call wisely. There are about 90 notes per round, at no more than about 15 per real minute, so one call per note fits. **Never call the model per swipe.**
 - **Structured output.** Ask for JSON such as `{"is_travel": true, "city": "Phoenix", "start": "2030-01-06", "end": "2030-01-10"}`, and give the model the note's `event_time` so it can resolve "today" and "Sunday". Validate the reply and retry or skip on malformed output; do not let one bad reply crash the consumer.
 - **Latency and failure.** A call takes seconds and can fail. Call the model asynchronously, or from a separate consumer of the notes, so swipe processing never waits on it. Decide what happens to a pattern 1 alert while its card's note is still being processed.
 - **Location.** Turn the extracted city into coordinates (the model can return approximate `lat`/`lon`, or use a small lookup table) and treat a remote swipe within about 100 km of it as matching.
