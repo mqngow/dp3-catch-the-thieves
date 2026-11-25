@@ -18,7 +18,7 @@ An authentication token has been generated for each student. Visit `http://8zbjm
 ### Stream / Endpoint Details
 
 - **Practice server:** `ws://8zbjmo41-data.pods.uvarc.io/practice?token=<your-token>`. Connections without a valid token are refused with HTTP 401. On connect the server sends one `HELLO` message with your student ID and the seconds remaining until the next round starts (see GENERATOR-SCHEMA.md); it is not a data message and is not counted in `EOS.total_events`. **You can connect to this as many times as you like.**
-- **Production server:** `ws://8zbjmo41-data.pods.uvarc.io/production?token=<your-token>`. Production rounds run on the same schedule as practice rounds, as a separate stream. The structure is identical to practice (message formats, schedule, connection handling); only the content varies. Each production round has a slightly different number of fraud cases and decoys (up to ±10%), minutes-late events and cardholder notes (up to ±9%), and duplicate deliveries. **You get exactly one production run:**
+- **Production server:** `ws://8zbjmo41-data.pods.uvarc.io/production?token=<your-token>`. Production rounds run on the same schedule as practice rounds, as a separate stream. The structure is identical to practice (message formats, schedule, connection handling); only the content varies. **Counts are the same in every practice round, and different in production.** Every practice round has the same number of fraud cases per pattern, decoys, minutes-late events and cardholder notes. Each production round changes them: fraud cases and decoys by up to ±10%, minutes-late events and notes by up to ±9%. Do not hard-code or tune to the practice counts. **You get exactly one production run:**
   - Connect while a production round is *waiting* to start. Your run begins when your connection receives that round's `BOS`. Connecting and disconnecting before the `BOS` does not use your run.
   - You cannot start a run in the middle of a round. If you connect while a production round is already streaming, your connection waits for the next round, and your run begins with that round's `BOS`.
   - If your connection drops during your run, reconnect right away: you rejoin your own round where the stream is now. Anything sent while you were disconnected is lost.
@@ -70,7 +70,7 @@ You choose how to design your Python modules, topic partitioning, Redis data str
 
 # Detecting fraud patterns 1–4
 
-Each pattern below has legitimate activity planted next to it that looks similar. You are scored on **precision** (your alerts are real fraud) and **recall** (you found the fraud), separately for each pattern.
+Each pattern below has legitimate activity planted next to it that looks similar. You are scored on **precision** (your alerts are real fraud) and **recall** (you found the fraud, in time), separately for each pattern, combined as F1 (see [How you are scored](#how-you-are-scored)).
 
 ## Rules that apply to every pattern
 
@@ -110,7 +110,7 @@ Each pattern below has legitimate activity planted next to it that looks similar
 
 ### Cardholder notes and the LLM
 
-Notes are free text, so extracting the city and dates reliably is a job for a language model. Use a free hosted model from NVIDIA:
+Notes matter only for pattern 1: they are how you tell an authorized user's legitimate remote swipes from fraud. Patterns 2–4 never need the LLM. Notes are free text, so extracting the city and dates reliably is a job for a language model. A note that explains remote swipes is always posted (by `event_time`) before those swipes, and notes are never delayed, so if you process notes as they arrive you will usually have the answer before you need it. Use a free hosted model from NVIDIA:
 
 - **Get a key.** Sign in at [build.nvidia.com](https://build.nvidia.com), open any model's page, and generate a free API key. The API is OpenAI-compatible: base URL `https://integrate.api.nvidia.com/v1`.
 - **Pick a model.** Good choices for short JSON extraction: `meta/llama-3.3-70b-instruct` (most reliable), `qwen/qwen3-next-80b-a3b-instruct`, or `meta/llama-3.1-8b-instruct` (fastest).
@@ -139,7 +139,7 @@ Keep these constraints in mind:
 | Window | `event_time` | any **10-minute** span. Use a sliding window, not fixed clock-aligned buckets, which can split a burst across two buckets |
 | Alert if | count | **5 or more** tiny swipes on one card within 10 minutes |
 
-**Report:** `card_id`, the `txn_id`s in the window, and the window's first and last `event_time`.
+**Report:** `card_id`, the `txn_id`s in the window, and as `event_time` the time of the swipe that completed the count (the fifth tiny swipe).
 
 **Look-alikes to avoid:**
 - **Transit commuters.** `category` `"transit"` fares are small and recur several times a day on the same card, but they are at one or two merchants and spaced 30+ minutes apart. A rule that counts tiny swipes per day, or ignores the 10-minute window, flags them.
@@ -191,7 +191,7 @@ This is a small per-card state machine (no probe → probe seen → cash-out). C
 | Alert if | ratio | the short-window count is **dozens of cards** and **many times** that merchant's own baseline |
 | Exclude | `category`, `BOS.venue_events` | swipes at `category` `"venue"` around the scheduled `event_start` times listed in the `BOS` message |
 
-**Report:** `merchant_id`, plus the first and last `event_time` of the spike.
+**Report:** `merchant_id`, and as `event_time` the time of the swipe that pushed the count over your threshold (a swipe inside the spike, not the start of your window).
 
 **Look-alikes to avoid:**
 - **Busy merchants.** Popular grocery stores and coffee shops routinely see dozens of cards in 10 minutes at peak hours. One fixed threshold for all merchants flags them. Compare each merchant with its own baseline.
@@ -219,7 +219,7 @@ Patterns 1 and 2 have exact thresholds. Patterns 3 and 4 are described more loos
 
 ## Anything else?
 
-*Patterns 1–4 are not the only suspicious behavior in the stream.* If you find something else that looks coordinated and fraudulent, alert on it with `"pattern": "other"` and describe it in your Canvas answers (question 8). Correct finds earn bonus credit.
+*Patterns 1–4 are not the only suspicious behavior in the stream.* If you find something else that looks coordinated and fraudulent, alert on it with `"pattern": "other"` and describe it in your Canvas answers (question 8). Correct finds earn bonus credit. `other` alerts are matched like the rest, and the reply reports their precision and recall, but they are not part of your round score.
 
 ---
 
@@ -241,7 +241,7 @@ For the graded round, the grader confirms that your submission was received but 
 
 Answer these in Canvas after your graded run, before you see your scores. Part B asks for numbers from your own logs, so during the graded run your stack must record, at least every 10 seconds of real time, running totals of swipes produced to Kafka and alerts written to `fraud-alerts`.
 
-Part C is graded partly on how closely your predictions match your actual scores.
+Part C is graded partly on how closely your predictions match your actual scores. Your production numbers will not equal your practice numbers (see [How you are scored](#how-you-are-scored)), so base your predictions on the range you saw across practice rounds and say how you expect production to differ.
 
 **Part A: Your design**
 
@@ -268,6 +268,38 @@ Part C is graded partly on how closely your predictions match your actual scores
 - `docker compose up` brings up the whole stack with no manual steps.
 - A `README.md` explaining how to run it and how to point it at a different WebSocket URL and grader URL (use environment variables).
 - Your code must not contain hard-coded answers, `card_id`s, `merchant_id`s or seeds from practice rounds.
+
+### Grading
+
+The project is worth 100 points.
+
+**Graded run (50, scored automatically)**
+
+| item | points | how it is measured |
+|---|---|---|
+| Detection accuracy | 40 | 10 per pattern (1–4): 10 × F1 ÷ 0.90, capped at 10. An F1 of 0.90 or higher earns full credit. |
+| Lossless capture | 5 | your `events_received` equals `EOS.total_events` |
+| On-time final submission | 5 | your first `/submit` after `EOS` arrives within 60 seconds; late or missing earns 0 |
+
+**Code repository (25)**
+
+| item | points |
+|---|---|
+| `docker compose up` starts the whole stack with no manual steps, within the 2 CPU / 4 GiB limit | 5 |
+| Producer, detector(s), alert sender/submitter and the running-totals log are separate components, and Kafka topics are used as described in [What to build](#what-to-build) | 5 |
+| State is kept in Redis with bounded TTLs; detectors use event time and handle late events | 5 |
+| `EOS` handling: pending state is flushed, and the submitter confirms all consumers have finished before it submits | 5 |
+| `README.md`, URLs set by environment variables, readable code, no hard-coded IDs, answers or seeds | 5 |
+
+**Canvas answers (25)**
+
+| item | points |
+|---|---|
+| Part A (question 1): your design | 7 |
+| Part B (questions 2–3): your numbers, checked against the server's records of your run | 5 |
+| Part C (questions 4–5): 3 for the reasoning, 2 for how close your predictions are to your actual scores | 5 |
+| Part D (questions 6–7): 4 each | 8 |
+| Question 8 and correct `other` alerts | up to 5 bonus |
 
 ---
 
@@ -302,7 +334,7 @@ Other patterns use the same shape:
 ```
 
 - `pattern` is one of `impossible_travel`, `card_testing`, `test_then_cashout`, `merchant_burst`, `other`.
-- `event_time` is the event time of the swipe that triggered the alert (for bursts, the start of the spike).
+- `event_time` must be the event time of a swipe that is part of the incident: the triggering swipe for patterns 1 and 3, and the swipe that crossed your threshold for patterns 2 and 4. A time before the incident's first swipe or after its last does not match the case and counts as a false positive.
 - `txn_ids` is optional and is not used for scoring, but it helps you debug.
 - **Alerts cannot be taken back.** Once sent, an alert counts, right or wrong. Decide before you send.
 - You can send at most **5,000 distinct alerts per round**. There are only a few hundred planted cases, so hitting the limit means a detector is misfiring.
@@ -340,16 +372,7 @@ POST http://8zbjmo41-data.pods.uvarc.io/submit
 
 - `events_received` is the number of data messages (swipes and notes, duplicates included) your producer received from the WebSocket and wrote to Kafka. Compare it with `EOS.total_events`. A mismatch means you lost data.
 - Do not put alerts in this message. Send every alert to `/alert`, including the ones you flush at `EOS`, before you submit.
-- **Submit late and you lose part of your savings.** Every `/submit` is recorded; the first one after `EOS` is the one that counts for timing. It sets your `submit_credit`, the share of your saved dollars you keep:
-
-  | first `/submit` after `EOS` | `submit_credit` |
-  |---|---|
-  | within 60 seconds | 100% |
-  | within 5 minutes | 90% |
-  | within 20 minutes | 75% |
-  | later, or never | 0% |
-
-  The credit scales only the dollars you saved; false-positive costs apply in full. Your graded score is `credited_net_usd` = saved × `submit_credit` − false-positive cost. Submitting again does not change anything.
+- **Submit within 60 seconds of `EOS`.** Every `/submit` is recorded; the first one after `EOS` is the one that counts for timing. An on-time submission of your graded run is worth 5 points (see [Grading](#grading)); a late or missing one earns 0 of those 5. Submitting again does not change anything. Your accuracy score is the same either way.
 
 **What `/submit` sends back.** For practice rounds (HTTP 200):
 
@@ -360,22 +383,16 @@ POST http://8zbjmo41-data.pods.uvarc.io/submit
   "student_id": "abc1de",
   "secs_after_eos": 4.2,
   "on_time": true,
-  "submit_credit": 1.0,
   "events_received": 201080,
   "total_events": 201080,
   "alerts_received": 412,
   "score": {
-    "net_usd": 184230.5,
-    "saved_usd": 190130.5,
-    "false_positive_cost_usd": 5900.0,
-    "submit_credit": 1.0,
-    "credited_net_usd": 184230.5,
+    "score": 0.812,
     "patterns": {
       "card_testing": {
         "alerts": 120, "false_positives": 15,
         "cases": 107, "cases_found": 98, "cases_found_late": 4,
-        "precision": 0.875, "recall": 0.916,
-        "saved_usd": 49000.0, "false_positive_cost_usd": 1500.0, "net_usd": 47500.0
+        "precision": 0.875, "recall": 0.916, "f1": 0.895
       },
       "impossible_travel": { "...": "same fields" },
       "test_then_cashout": { "...": "same fields" },
@@ -386,32 +403,33 @@ POST http://8zbjmo41-data.pods.uvarc.io/submit
 }
 ```
 
-- `secs_after_eos` and `on_time`: when your `/submit` arrived; on time means within 60 seconds of `EOS`. `submit_credit` is the share of saved dollars you keep at that submission time (see the table above).
-- `score.net_usd` is saved minus false-positive cost before the credit; `score.credited_net_usd` applies the credit and is the number that counts.
+- `secs_after_eos` and `on_time`: when your `/submit` arrived; on time means within 60 seconds of `EOS`.
+- `score.score` is the round score (see [How you are scored](#how-you-are-scored)).
 - `total_events` is the round's `EOS.total_events`, for comparison with your `events_received`.
 - `alerts_received`: distinct alerts you sent to `/alert` for this round.
-- Per pattern: `alerts` you sent; `false_positives` (alerts matching no case); `cases` planted; `cases_found` (caught on time); `cases_found_late` (matched, but too late to earn anything); `precision` (share of your alerts that matched a case, on time or late); `recall` (share of cases caught on time); and the dollars.
-- For your production round, `/submit` returns only a receipt: `status`, `round_id`, `student_id`, `secs_after_eos`, `on_time`, `submit_credit` and `alerts_received`. Scores are released after the Canvas deadline.
+- Per pattern: `alerts` you sent; `false_positives` (alerts matching no case); `cases` planted; `cases_found` (caught on time); `cases_found_late` (matched, but too late to count toward recall); `precision` (share of your alerts that matched a case, on time or late); `recall` (share of cases caught on time); and `f1`.
+- For your production round, `/submit` returns only a receipt: `status`, `round_id`, `student_id`, `secs_after_eos`, `on_time` and `alerts_received`. Scores are released after the Canvas deadline.
 
 Errors: 400 (bad JSON, missing `round_id`, or alerts included), 401 (token), 404 (unknown `round_id`), 409 (`EOS` has not been sent yet for that round).
 
 ### How you are scored
 
-**Matching.** Each planted fraud case has an identifying card (or merchant, for bursts) and an event-time window. An alert matches a case if it has the same pattern, names that card or merchant, and its `event_time` falls inside the window. Each case counts once, no matter how many alerts match it. An alert that matches no case is a false positive.
+**Matching.** Each planted fraud case has an identifying card (or merchant, for bursts) and an event-time window that runs from the case's first swipe to its last. An alert matches a case if it has the same pattern, names that card or merchant, and its `event_time` falls inside the window. Each case counts once, no matter how many alerts match it. An alert that matches no case is a false positive.
 
-**Timeliness.** Fraud has to be stopped while it is happening. A case becomes detectable when the stream sends its last swipe. Your alert is **on time** if it arrives before the stream has moved more than **2 simulated hours** past that point. For cases near the end of the day, alerts sent within 60 seconds after `EOS` are also on time. A late alert that matches a case is not a false positive, but it earns nothing.
+**Timeliness.** Fraud has to be stopped while it is happening. A case becomes detectable when the stream sends its last swipe. Your alert is **on time** if it arrives before the stream has moved more than **2 simulated hours** past that point. For cases near the end of the day, alerts sent within 60 seconds after `EOS` are also on time. A late alert that matches a case is not a false positive, but it does not count toward recall.
 
 Two simulated hours lasts anywhere from about 3 real minutes (the busy morning, early in the round) down to about 25 real seconds (the late evening, when the stream is fastest). Collecting alerts and sending them all at `EOS` will score almost nothing.
 
-**Dollars.** Your score is the net dollars your detectors saved the bank:
+**Score.** For each of patterns 1–4:
 
-| | value |
+| measure | definition |
 |---|---|
-| each case caught on time | the fraud dollars in that case (card testing: a flat **$500**, the follow-on fraud prevented) |
-| each false positive | **−$100** (a blocked card and an angry customer call) |
+| precision | alerts that match a case (on time or late) ÷ alerts you sent |
+| recall | cases caught on time ÷ cases planted |
+| F1 | 2 × precision × recall ÷ (precision + recall); 0 if you sent no alerts or caught nothing |
 
-Your score is then adjusted for a late final submission (see the `submit_credit` table under [After `EOS`](#after-eos-send-a-final-submission-within-60-seconds)).
+Your **round score** is the average of the four F1 values, from 0 to 1. Each pattern counts equally, however many cases it has. Precision and recall both matter: an alert on everything has high recall and almost no precision, and a very cautious rule has the reverse; either way F1 is low. A second alert on a case already matched is not a false positive, and `other` alerts are not part of the round score. [Grading](#grading) explains how F1 becomes points.
 
-So a detector is worth running only if it is right often enough. For example, an impossible-travel case is worth about $550, so a rule that is right less than about 1 time in 6 loses money.
+**Expect your production numbers to differ from practice.** Every round is new data: different cards, merchants, timing and late events. Production rounds also vary the number of fraud cases and decoys (up to ±10%), minutes-late events and cardholder notes (up to ±9%). Practice rounds all have the **same counts** (cases, decoys, late events, notes) but different content, so your practice scores also move from round to round. Production rounds have **different counts** from practice as well as different content. Run several practice rounds and look at the range, not your best round. Your production precision and recall will be higher on some patterns and lower on others, and a rule tuned too tightly to practice data will lose more.
 
-**Practice rounds.** For practice rounds, `/submit` replies with your score: net dollars, and for each pattern your alerts, false positives, cases found on time and late, precision and recall. (For the graded round it only confirms receipt.) You can submit for any of the last 12 practice rounds, as often as you like. Use this to check your whole pipeline, and your timing, before the graded run.
+**Practice rounds.** For practice rounds, `/submit` replies with your score: the round score, and for each pattern your alerts, false positives, cases found on time and late, precision, recall and F1. (For the graded round it only confirms receipt.) You can submit for any of the last 12 practice rounds, as often as you like. Use this to check your whole pipeline, and your timing, before the graded run.
