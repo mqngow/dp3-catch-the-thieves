@@ -70,7 +70,7 @@ You choose how to design your Python modules, topic partitioning, Redis data str
 
 # Detecting fraud patterns 1–4
 
-Each pattern below has legitimate activity planted next to it that looks similar. You are scored on **precision** (your alerts are real fraud) and **recall** (you found the fraud, in time), separately for each pattern, combined as F1 (see [How you are scored](#how-you-are-scored)).
+These four patterns are the only ones you detect and alert on, and the only ones graded. Each pattern below has legitimate activity planted next to it that looks similar. You are scored on **precision** (your alerts are real fraud) and **recall** (you found the fraud, in time), separately for each pattern, combined as F1 (see [How you are scored](#how-you-are-scored)).
 
 ## Rules that apply to every pattern
 
@@ -217,10 +217,6 @@ Here are some rules for detecting patterns in fraud types 1–4 from above, in o
 
 Patterns 1 and 2 have exact thresholds. Patterns 3 and 4 are described more loosely on purpose, so tune them against the practice rounds.
 
-## Anything else?
-
-*Patterns 1–4 are not the only suspicious behavior in the stream.* If you find something else that looks coordinated and fraudulent, alert on it with `"pattern": "other"` and describe it in your Canvas answers (question 8). Correct finds earn bonus credit. `other` alerts are matched like the rest, and the reply reports their precision and recall, but they are not part of your round score.
-
 ---
 
 # Deliverables
@@ -228,7 +224,7 @@ Patterns 1 and 2 have exact thresholds. Patterns 3 and 4 are described more loos
 | # | deliverable | when |
 |---|---|---|
 | 1 | **Graded-run alerts and submission** (automatic, from your stack) | alerts during the round; final submission within 60 seconds of the graded round's `EOS` |
-| 2 | **Canvas questions** (8 questions) | after the graded run, by the deadline announced in class |
+| 2 | **Canvas questions** (7 questions) | after the graded run, by the deadline announced in class |
 | 3 | **Code repository** | with your Canvas answers |
 
 ### 1. Graded-run submission
@@ -250,7 +246,7 @@ Part C is graded partly on how closely your predictions match your actual scores
 **Part B: Your graded run (from your logs)**
 
 2. What was `EOS.total_events`, and what was your `events_received` (data messages received from the WebSocket, duplicates included)? If they differ, where was data lost (WebSocket, producer, Kafka or consumer), and how do you know?
-3. How many alerts did you submit for each pattern (1–4, and `other`)?
+3. How many alerts did you submit for each pattern (1–4)?
 
 **Part C: Predictions**
 
@@ -261,7 +257,6 @@ Part C is graded partly on how closely your predictions match your actual scores
 
 6. Suppose your detector process crashed 15 minutes into the round and restarted 30 seconds later. Which alerts would be lost, duplicated, or still correct? Which state survives in Redis and which is lost, and how does your offset-commit strategy affect the result?
 7. Suppose a new message type, `reversal`, could cancel an earlier swipe and arrive up to six simulated hours after it. Reversed swipes must not count toward any pattern. What would change in your code, state and TTLs?
-8. Did you find any suspicious pattern beyond 1–4? If so, describe it, the evidence you found for it in practice rounds, and how your code detects it. If not, describe what you looked for. (Bonus credit for a correct `other` pattern.)
 
 ### 3. Code repository
 
@@ -299,7 +294,6 @@ The project is worth 100 points.
 | Part B (questions 2–3): your numbers, checked against the server's records of your run | 5 |
 | Part C (questions 4–5): 3 for the reasoning, 2 for how close your predictions are to your actual scores | 5 |
 | Part D (questions 6–7): 4 each | 8 |
-| Question 8 and correct `other` alerts | up to 5 bonus |
 
 ---
 
@@ -330,10 +324,9 @@ Other patterns use the same shape:
 {"round_id": "...", "pattern": "card_testing", "card_id": "C-552019", "txn_ids": ["tx...", "tx..."], "event_time": "2030-01-08T11:02:45.310Z"}
 {"round_id": "...", "pattern": "test_then_cashout", "card_id": "C-310442", "txn_ids": ["tx..."], "event_time": "2030-01-08T15:40:12.004Z"}
 {"round_id": "...", "pattern": "merchant_burst", "merchant_id": "M-44120", "event_time": "2030-01-08T19:31:07.880Z"}
-{"round_id": "...", "pattern": "other", "card_ids": ["C-..."], "merchant_ids": ["M-..."], "event_time": "2030-01-08T21:12:00.000Z", "note": "short description"}
 ```
 
-- `pattern` is one of `impossible_travel`, `card_testing`, `test_then_cashout`, `merchant_burst`, `other`.
+- `pattern` is one of `impossible_travel`, `card_testing`, `test_then_cashout`, `merchant_burst`. Any other value is rejected with HTTP 400.
 - `event_time` must be the event time of a swipe that is part of the incident: the triggering swipe for patterns 1 and 3, and the swipe that crossed your threshold for patterns 2 and 4. A time before the incident's first swipe or after its last does not match the case and counts as a false positive.
 - `txn_ids` is optional and is not used for scoring, but it helps you debug.
 - **Alerts cannot be taken back.** Once sent, an alert counts, right or wrong. Decide before you send.
@@ -372,7 +365,8 @@ POST http://8zbjmo41-data.pods.uvarc.io/submit
 
 - `events_received` is the number of data messages (swipes and notes, duplicates included) your producer received from the WebSocket and wrote to Kafka. Compare it with `EOS.total_events`. A mismatch means you lost data.
 - Do not put alerts in this message. Send every alert to `/alert`, including the ones you flush at `EOS`, before you submit.
-- **Submit within 60 seconds of `EOS`.** Every `/submit` is recorded; the first one after `EOS` is the one that counts for timing. An on-time submission of your graded run is worth 5 points (see [Grading](#grading)); a late or missing one earns 0 of those 5. Submitting again does not change anything. Your accuracy score is the same either way.
+- **Submit within 60 seconds of `EOS`.** An on-time submission of your graded run is worth 5 points (see [Grading](#grading)); a late or missing one earns 0 of those 5. Your accuracy score is the same either way.
+- **You get one `/submit` for your production run.** The server accepts the first one after `EOS` and refuses any later one with HTTP 409, so make sure your alerts are all sent first. Practice rounds accept as many submissions as you like.
 
 **What `/submit` sends back.** For practice rounds (HTTP 200):
 
@@ -396,8 +390,7 @@ POST http://8zbjmo41-data.pods.uvarc.io/submit
       },
       "impossible_travel": { "...": "same fields" },
       "test_then_cashout": { "...": "same fields" },
-      "merchant_burst":    { "...": "same fields" },
-      "other":             { "...": "same fields" }
+      "merchant_burst":    { "...": "same fields" }
     }
   }
 }
@@ -410,7 +403,7 @@ POST http://8zbjmo41-data.pods.uvarc.io/submit
 - Per pattern: `alerts` you sent; `false_positives` (alerts matching no case); `cases` planted; `cases_found` (caught on time); `cases_found_late` (matched, but too late to count toward recall); `precision` (share of your alerts that matched a case, on time or late); `recall` (share of cases caught on time); and `f1`.
 - For your production round, `/submit` returns only a receipt: `status`, `round_id`, `student_id`, `secs_after_eos`, `on_time` and `alerts_received`. Scores are released after the Canvas deadline.
 
-Errors: 400 (bad JSON, missing `round_id`, or alerts included), 401 (token), 404 (unknown `round_id`), 409 (`EOS` has not been sent yet for that round).
+Errors: 400 (bad JSON, missing `round_id`, or alerts included), 401 (token), 404 (unknown `round_id`), 409 (`EOS` has not been sent yet for that round, or your production run already has a submission).
 
 ### How you are scored
 
@@ -428,7 +421,7 @@ Two simulated hours lasts anywhere from about 3 real minutes (the busy morning, 
 | recall | cases caught on time ÷ cases planted |
 | F1 | 2 × precision × recall ÷ (precision + recall); 0 if you sent no alerts or caught nothing |
 
-Your **round score** is the average of the four F1 values, from 0 to 1. Each pattern counts equally, however many cases it has. Precision and recall both matter: an alert on everything has high recall and almost no precision, and a very cautious rule has the reverse; either way F1 is low. A second alert on a case already matched is not a false positive, and `other` alerts are not part of the round score. [Grading](#grading) explains how F1 becomes points.
+Your **round score** is the average of the four F1 values, from 0 to 1. Each pattern counts equally, however many cases it has. Precision and recall both matter: an alert on everything has high recall and almost no precision, and a very cautious rule has the reverse; either way F1 is low. A second alert on a case already matched is not a false positive. [Grading](#grading) explains how F1 becomes points.
 
 **Expect your production numbers to differ from practice.** Every round is new data: different cards, merchants, timing and late events. Production rounds also vary the number of fraud cases and decoys (up to ±10%), minutes-late events and cardholder notes (up to ±9%). Practice rounds all have the **same counts** (cases, decoys, late events, notes) but different content, so your practice scores also move from round to round. Production rounds have **different counts** from practice as well as different content. Run several practice rounds and look at the range, not your best round. Your production precision and recall will be higher on some patterns and lower on others, and a rule tuned too tightly to practice data will lose more.
 
