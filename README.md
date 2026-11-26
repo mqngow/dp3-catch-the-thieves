@@ -2,9 +2,18 @@
 
 In this project you will build a streaming pipeline that watches a live feed of credit card swipes from a fictional city and raises fraud alerts as they happen. The detection rules are not difficult. The challenge is doing it correctly when data arrives late and out of order, when the stream cannot be replayed, and when memory must stay bounded.
 
+## Your goal: Detect as many cases of fraud as possible
+
+1. Connect to the practice stream and develop your code to recognize FOUR patterns of fraud in near real-time.
+2. Your code should submit fraud alerts as soon as possible after detecting them, one by one, and send a final submission after the run ends.
+3. Your submission at the end of the run will return scoring for you to analyze how many messages were sent vs. processed, how many of each fraud type were sent vs. detected, and other summary information.
+4. Once ready for a "real" graded run, connect to the production stream and submit the same alerts and final submission for grading.
+
 ## The stream
 
-A single 20-minute stream simulates 24 hours' worth of data (sped up 72x):
+A single 20-minute stream simulates 24 hours' worth of data (sped up 72x).
+
+Both the practice and production streams last for 19 minutes, with 1 minute of rest in-between. They begin at :00, :20, and :40 minutes of each hour.
 
 - Connect to the `/practice` endpoint to develop your producer and consumer(s).
 - Send fraud alerts to the `/alert` endpoint as they are found.
@@ -17,7 +26,7 @@ An authentication token has been generated for each student. Visit `http://8zbjm
 
 ### Stream / Endpoint Details
 
-- **Practice server:** `ws://8zbjmo41-data.pods.uvarc.io/practice?token=<your-token>`. Connections without a valid token are refused with HTTP 401. On connect the server sends one `HELLO` message with your student ID and the seconds remaining until the next round starts (see GENERATOR-SCHEMA.md); it is not a data message and is not counted in `EOS.total_events`. **You can connect to this as many times as you like.**
+- **Practice server:** `ws://8zbjmo41-data.pods.uvarc.io/practice?token=<your-token>`. Connections without a valid token are refused with HTTP 401. On connect the server sends one `HELLO` message with your student ID and the seconds remaining until the next round starts; it is not a data message and is not counted in `EOS.total_events`. **You can connect to this as many times as you like.**
 - **Production server:** `ws://8zbjmo41-data.pods.uvarc.io/production?token=<your-token>`. Production rounds run on the same schedule as practice rounds, as a separate stream. The structure is identical to practice (message formats, schedule, connection handling); only the content varies. **Counts are the same in every practice round, and different in production.** Every practice round has the same number of fraud cases per pattern, decoys, minutes-late events and cardholder notes. Each production round changes them: fraud cases and decoys by up to ±10%, minutes-late events and notes by up to ±9%. Do not hard-code or tune to the practice counts. **You get exactly one production run:**
   - Connect while a production round is *waiting* to start. Your run begins when your connection receives that round's `BOS`. Connecting and disconnecting before the `BOS` does not use your run.
   - You cannot start a run in the middle of a round. If you connect while a production round is already streaming, your connection waits for the next round, and your run begins with that round's `BOS`.
@@ -27,23 +36,72 @@ An authentication token has been generated for each student. Visit `http://8zbjm
   - Only you can send alerts and submit for your production round.
   - **Production closes at 11:59 pm Eastern on Wednesday, December 9.** No production round starts after that time: the last one starts at **11:40 pm Eastern** (04:40 UTC on December 10) and its final submission is due by midnight. After that, `/production` refuses all connections (HTTP 403, "production is closed"). Do not wait for the last round; if something goes wrong there is no later one.
 - A new round starts at **:00, :20 and :40** past every hour (UTC). Each round replays one simulated day of city activity (200,000 swipes from about 3,000 cards, plus about 90 free-text cardholder notes) in about 19 real minutes. The message rate grows steadily through the round.
-- Both endpoints handle connections the same way. On connect you receive a `HELLO` message naming the round your connection will receive and the seconds until it starts. After that you receive nothing until that round's `BOS`. If you connect while a round is already streaming, you wait for the next round. The exception is a reconnect: if your connection drops during a round whose `BOS` you received, you rejoin that round where the stream is now. On `/production`, `HELLO` also says whether your run is `"unused"` or `"in_progress"` (see GENERATOR-SCHEMA.md).
+- Both endpoints handle connections the same way. On connect you receive a `HELLO` message naming the round your connection will receive and the seconds until it starts. After that you receive nothing until that round's `BOS`. If you connect while a round is already streaming, you wait for the next round. The exception is a reconnect: if your connection drops during a round whose `BOS` you received, you rejoin that round where the stream is now. On `/production`, `HELLO` also says whether your run is `"unused"` or `"in_progress"` (see [Message formats](#message-formats)).
 - Every round opens with a `BOS` message and closes with an `EOS` message giving the exact number of data messages sent in that round, e.g. `{"type":"EOS","total_events":201080,"swipes":200000,"notes":90,"duplicates":990}` (`total_events` counts duplicate deliveries). Every delayed event is delivered before `EOS`. Write your producer to listen for the `BOS` signal to begin recording a full run until `EOS`.
 - **Nothing is replayed.** If your producer is not connected when a round starts, or drops messages, that data is gone.
 
-The full message format is in `GENERATOR-SCHEMA.md`. The fields you will see most:
+The fields you will see most:
 
 | field | meaning |
 |---|---|
 | `type` | `"HELLO"`, `"BOS"`, `"swipe"`, `"cardholder_note"` or `"EOS"` |
 | `txn_id` | unique transaction ID (no ordering information) |
 | `card_id` | the card used |
-| `merchant_id`, `merchant_name`, `category` | where it was used |
+| `merchant_id`, `merchant_name`, `category` | where it was used. `category` values include `grocery`, `restaurant`, `electronics`, `gift_card`, `transit`, `venue`, `online_retail` |
 | `channel` | `"in_person"` or `"online"` |
-| `amount` | USD |
+| `amount`, `currency` | amount and currency (always `"USD"`) |
 | `lat`, `lon` | merchant location (for `online`, the merchant's registered address) |
 | `event_time` | when the swipe happened or the note was posted (UTC, ms). **This is the clock you work in.** |
-| `note_id`, `text` | (`cardholder_note` only) the note's ID and the cardholder's free text |
+| `note_id`, `text` | (`cardholder_note` only) the note's ID and the cardholder's free text. Dates in the text may be absolute ("Jan 6 to Jan 12", "01/06-01/12") or relative to the note's date ("from today through Sunday") |
+
+#### Message formats
+
+All messages are JSON text frames with a `type` field.
+
+**`HELLO`**, sent once, only to you, on connect:
+
+```json
+{"type":"HELLO","endpoint":"practice","student_id":"abc1de","server_time":"2026-11-22T14:11:31Z","status":"waiting",
+ "round_id":"20261122T142000Z","round_start":"2026-11-22T14:20:00Z","starts_in_secs":509}
+```
+
+The round fields describe the round this connection will receive. `status` is one of:
+
+- `"waiting"`: that round has not started. If you connected while another round was streaming, this is the next round, and nothing is sent until its `BOS`.
+- `"streaming"`: you reconnected during a round whose `BOS` you already received, and you rejoin it where the stream is now. `starts_in_secs` is 0.
+- `"preparing"`: the server just started. The round fields are null.
+
+On `/production`, `HELLO` also has `production_run`: `"unused"` (your one run starts with the next `BOS`) or `"in_progress"` (you reconnected to your run). Production round IDs start with `prod-`. Do not write `HELLO` to your swipe topic.
+
+**`BOS`**, start of round. `venue_events` lists the day's scheduled events at stadiums and concert venues (used by pattern 4):
+
+```json
+{"type":"BOS","round_id":"20261116T142000Z","sim_date":"2030-01-08",
+ "venue_events":[{"merchant_id":"M-98999","merchant_name":"Iron Corner venue","event_start":"2030-01-08T14:45:00.000Z"}]}
+```
+
+**`swipe`**, one card transaction:
+
+```json
+{"type":"swipe","txn_id":"tx093b93ee7595","card_id":"C-017747","merchant_id":"M-91327",
+ "merchant_name":"Willow Street retail","category":"retail","channel":"in_person",
+ "amount":24.4,"currency":"USD","lat":38.09871,"lon":-78.52898,
+ "event_time":"2030-01-08T09:14:01.077Z"}
+```
+
+**`cardholder_note`**, free text from a cardholder about a card:
+
+```json
+{"type":"cardholder_note","note_id":"nt3f09a1c2b4","card_id":"C-017747",
+ "text":"Heads up: my husband will be using our card in Phoenix from today through Friday. I'm staying home.",
+ "event_time":"2030-01-08T11:16:10.512Z"}
+```
+
+**`EOS`**, end of round. `total_events` is the exact number of data messages sent between `BOS` and `EOS` (`swipes` + `notes` + `duplicates`):
+
+```json
+{"type":"EOS","total_events":201080,"swipes":200000,"notes":90,"duplicates":990}
+```
 
 ## What to build
 
@@ -305,6 +363,8 @@ Your stack talks to the grader in two ways, both with your token:
 Authorization: Bearer <your token>
 Content-Type: application/json
 ```
+
+**Reuse one HTTP connection, and retry on failure.** Opening a new connection occasionally takes 1 to 3 seconds; a reused connection takes tens of milliseconds per request. In Python, create one `requests.Session()` (or `httpx.Client()`) when your sender starts and send every request through it. The server or ingress may still close an idle connection, so catch connection errors and timeouts and retry the request a few times with a short pause. Retrying is safe: an identical alert sent twice is stored once (it is reported under `duplicates`). For your production `/submit`, a 409 saying a submission is already recorded means an earlier attempt got through.
 
 ### During the round: send each alert as soon as you raise it
 
