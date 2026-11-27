@@ -137,7 +137,7 @@ These four patterns are the only ones you detect and alert on, and the only ones
 3. **Separate message types.** Only `"type":"swipe"` messages are transactions. `"cardholder_note"` messages are free text used by pattern 1 (see [Cardholder notes](#cardholder-notes-and-the-llm)). `BOS` starts a round and `EOS` ends it.
 4. **Flush at `EOS`.** Every event has been delivered when `EOS` arrives. Evaluate any windows or partial sequences you are still holding at that point. Some fraud happens late in the simulated day, and you will miss it if you wait for data that will never come.
 5. **Bound your state.** Keep only as much history per key as your longest rule needs, plus an allowance for late data, and expire the rest (for example with Redis TTLs).
-6. **Expect duplicates.** About 0.5% of swipes are delivered twice, the copy arriving a few seconds after the original with the same `txn_id`. Count each `txn_id` once. A duplicated probe or transit tap that is counted twice can push a legitimate card over a threshold and cost you a false positive.
+6. **Expect duplicates.** About 0.5% of swipes are delivered twice, the copy arriving with the same `txn_id`. A duplicate always arrives within 5 simulated seconds of the original (not real seconds). Count each `txn_id` once. A duplicated probe or transit tap that is counted twice can push a legitimate card over a threshold and cost you a false positive.
 7. **Alert only once per incident.** A single fraud incident can satisfy a rule several times as more swipes arrive. Deduplicate so each incident produces only one alert.
 
 ---
