@@ -40,6 +40,36 @@ An authentication token has been generated for each student. Visit `http://8zbjm
 - Every round opens with a `BOS` message and closes with an `EOS` message giving the exact number of data messages sent in that round, e.g. `{"type":"EOS","total_events":201080,"swipes":200000,"notes":90,"duplicates":990}` (`total_events` counts duplicate deliveries). Every delayed event is delivered before `EOS`. Write your producer to listen for the `BOS` signal to begin recording a full run until `EOS`.
 - **Nothing is replayed.** If your producer is not connected when a round starts, or drops messages, that data is gone.
 
+**Reconnect if the WebSocket drops.** Wrap your connection in a loop: if it closes or errors before `EOS`, connect again with the same URL and token within a second or two. During a round you already joined, the reconnect puts you back in that round (on `/production`, the same run; `HELLO` says `"in_progress"`). Messages sent while you were disconnected are not resent, so reconnect quickly and count what you received. On `/production`, a reconnect can briefly get HTTP 409 while the server still holds your old connection; keep retrying. Stop on 401 or 403 (bad token, run already used, production closed). A minimal Python producer loop with the `websockets` library:
+
+```python
+import asyncio, json, os
+import websockets
+
+URL = os.environ["STREAM_URL"]   # ws://8zbjmo41-data.pods.uvarc.io/practice?token=...
+
+async def stream(handle):
+    """Call handle(msg) for every message from BOS through EOS, reconnecting on drops."""
+    while True:
+        try:
+            async with websockets.connect(URL, max_size=None) as ws:
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg["type"] == "HELLO":
+                        print("HELLO", msg)          # not data; do not write it to Kafka
+                        continue
+                    handle(msg)                      # e.g. producer.produce("swipes", raw)
+                    if msg["type"] == "EOS":
+                        return
+        except websockets.InvalidStatus as e:
+            if e.response.status_code in (401, 403):
+                raise                                # bad token, run used, or production closed
+            print("refused", e.response.status_code, "- retrying")   # 409 or 503
+        except (OSError, asyncio.TimeoutError, websockets.ConnectionClosed) as e:
+            print("connection lost:", e, "- reconnecting")
+        await asyncio.sleep(1)
+```
+
 The fields you will see most:
 
 | field | meaning |
@@ -365,6 +395,27 @@ Content-Type: application/json
 ```
 
 **Reuse one HTTP connection, and retry on failure.** Opening a new connection occasionally takes 1 to 3 seconds; a reused connection takes tens of milliseconds per request. In Python, create one `requests.Session()` (or `httpx.Client()`) when your sender starts and send every request through it. The server or ingress may still close an idle connection, so catch connection errors and timeouts and retry the request a few times with a short pause. Retrying is safe: an identical alert sent twice is stored once (it is reported under `duplicates`). For your production `/submit`, a 409 saying a submission is already recorded means an earlier attempt got through.
+
+```python
+import os, time
+import requests
+
+GRADER = os.environ.get("GRADER_URL", "http://8zbjmo41-data.pods.uvarc.io")
+session = requests.Session()                         # one session for the whole run
+session.headers["Authorization"] = f"Bearer {os.environ['TOKEN']}"
+
+def post(path, body, tries=5):
+    """POST JSON to /alert or /submit, retrying on connection errors, timeouts and 5xx."""
+    for i in range(tries):
+        try:
+            r = session.post(GRADER + path, json=body, timeout=10)
+            if r.status_code < 500:
+                return r                             # 200, or a 4xx to read and log
+        except requests.RequestException as e:
+            print(path, "failed:", e)
+        time.sleep(0.5 * (i + 1))
+    raise RuntimeError(f"{path} failed after {tries} tries")
+```
 
 ### During the round: send each alert as soon as you raise it
 
