@@ -4,7 +4,7 @@ A server streams a full day of credit card swipes from a fictional city, sped up
 
 The fraud rules themselves are simple. The hard part is the data: it comes in fast (up to about 480 messages a second), some of it arrives late and out of order, some of it is sent twice, and you can't rewind the stream if you miss something.
 
-## How it fits together
+## Solution Architecture
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 ## Contents
 
 - [DP3: Catch the Thieves :credit\_card:](#dp3-catch-the-thieves-credit_card)
-  - [How it fits together](#how-it-fits-together)
+  - [Solution Architecture](#solution-architecture)
   - [Steps](#steps)
   - [Things to know up front](#things-to-know-up-front)
   - [Contents](#contents)
@@ -55,13 +55,13 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
     - [Reference code](#reference-code)
   - [Keeping up with the stream](#keeping-up-with-the-stream)
 - [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14)
+  - [Summary of detection rules](#summary-of-detection-rules)
   - [Rules that apply to every pattern](#rules-that-apply-to-every-pattern)
   - [1. Fraud Type: Impossible travel](#1-fraud-type-impossible-travel)
     - [Cardholder notes and the LLM](#cardholder-notes-and-the-llm)
   - [2. Fraud Type: Card testing](#2-fraud-type-card-testing)
   - [3. Fraud Type: Test then cash-out](#3-fraud-type-test-then-cash-out)
   - [4. Fraud Type: Merchant burst](#4-fraud-type-merchant-burst)
-  - [Summary of detection rules](#summary-of-detection-rules)
 - [Deliverables](#deliverables)
     - [1. Graded-run submission](#1-graded-run-submission)
     - [2. Canvas questions](#2-canvas-questions)
@@ -96,7 +96,7 @@ setx WS_TOKEN <your-token>
 
 ### Stream / Endpoint Details
 
-| endpoint | URL | how often |
+| Endpoint | URL | How Often |
 |---|---|---|
 | Practice | `ws://8zbjmo41-data.pods.uvarc.io/practice?token=<your-token>` | as often as you like |
 | Production | `ws://8zbjmo41-data.pods.uvarc.io/production?token=<your-token>` | once, for your grade |
@@ -124,7 +124,7 @@ Both use the same message formats and schedule. Every practice round has the sam
 
 Reconnect right away, with the same URL and token. If you were in the middle of a round, you rejoin it where the stream is now (on production, it's still your same run, and `HELLO` says `"in_progress"`). Anything sent while you were disconnected is lost.
 
-| HTTP code | meaning | what to do |
+| HTTP Code | Meaning | What To Do |
 |---|---|---|
 | 401 | bad or missing token | stop |
 | 403 | production run already used, or production closed | stop |
@@ -166,7 +166,7 @@ def stream(handle):
 
 The fields you will see most:
 
-| field | meaning |
+| Field | Meaning |
 |---|---|
 | `type` | `"HELLO"`, `"BOS"`, `"swipe"`, `"cardholder_note"` or `"EOS"` |
 | `txn_id` | unique transaction ID (no ordering information) |
@@ -276,152 +276,138 @@ These examples connect to a 3-broker cluster from your laptop (`127.0.0.1:19092,
 
 # Detecting fraud patterns 1–4
 
-These four patterns are the only ones you detect and alert on, and the only ones graded. Each pattern below has legitimate activity planted next to it that looks similar. You are scored on **precision** (your alerts are real fraud) and **recall** (you found the fraud, in time), separately for each pattern, combined as F1 (see [How you are scored](#how-you-are-scored)).
+These four patterns are the only ones you detect and the only ones graded. Each one has legitimate activity mixed in that looks similar. You're scored on precision (your alerts are real fraud) and recall (you caught the fraud in time), separately for each pattern. See [How you are scored](#how-you-are-scored).
+
+## Summary of detection rules
+
+| # | Pattern | Key | What To Look For | Alert When |
+|---|---|---|---|---|
+| 1 | Impossible travel | `card_id` | consecutive in-person swipes, by `event_time` | speed > 900 km/h, unless a note on the card explains it |
+| 2 | Card testing | `card_id` | swipes under $2.00 in any 10-minute window | 5 or more |
+| 3 | Test then cash-out | `card_id` | 1–2 swipes under $2.00, then a $500+ electronics or gift-card purchase within ~15 minutes | the large purchase |
+| 4 | Merchant burst | `merchant_id` | distinct cards in a few minutes, compared with that merchant's normal rate | dozens of cards, many times normal (not venues during scheduled events) |
+
+Patterns 1 and 2 have exact thresholds. Patterns 3 and 4 are looser on purpose: tune them using the practice rounds.
 
 ## Rules that apply to every pattern
 
-1. **Use `event_time`, never arrival time or your wall clock.** Simulated time runs far faster than real time and not at a constant rate. Any window measured in real seconds is wrong.
-2. **Arrival order is not event order.** Most swipes arrive a few seconds after their `event_time`. Thousands arrive minutes late, and a few hundred arrive hours late (in simulated time). Before comparing swipes, order them by `event_time` within the relevant key (`card_id` or `merchant_id`). A late swipe must be inserted into its correct place in history, not appended to the end.
-3. **Separate message types.** Only `"type":"swipe"` messages are transactions. `"cardholder_note"` messages are free text used by pattern 1 (see [Cardholder notes](#cardholder-notes-and-the-llm)). `BOS` starts a round and `EOS` ends it.
-4. **Flush at `EOS`.** Every event has been delivered when `EOS` arrives. Evaluate any windows or partial sequences you are still holding at that point. Some fraud happens late in the simulated day, and you will miss it if you wait for data that will never come.
-5. **Bound your state.** Keep only as much history per key as your longest rule needs, plus an allowance for late data, and expire the rest (for example with Redis TTLs).
-6. **Expect duplicates.** About 0.5% of swipes are delivered twice, the copy arriving with the same `txn_id`. A duplicate always arrives within 5 simulated seconds of the original (not real seconds). Count each `txn_id` once. A duplicated probe or transit tap that is counted twice can push a legitimate card over a threshold and cost you a false positive.
-7. **Alert only once per incident.** A single fraud incident can satisfy a rule several times as more swipes arrive. Deduplicate so each incident produces only one alert.
+1. **Use `event_time` as your clock.** Never use arrival time or the time on your computer. Simulated time runs much faster than real time, and not at a steady rate.
+2. **Sort by `event_time` before comparing.** Most swipes arrive a few seconds late, thousands arrive minutes late, and a few hundred arrive hours late (in simulated time). Put each late swipe in its correct place in the card's or merchant's history, not at the end.
+3. **Only `swipe` messages are transactions.** `cardholder_note` messages are only used for pattern 1.
+4. **Check everything at `EOS`.** By `EOS`, every event has arrived. Evaluate any windows or partial sequences you're still holding, or you'll miss fraud that happens late in the day.
+5. **Don't keep more history than you need.** Keep enough for your longest rule, plus some room for late data, and let the rest expire (for example, with Redis TTLs).
+6. **Ignore duplicates.** About 0.5% of swipes are sent twice with the same `txn_id`. A duplicate always arrives within 5 simulated seconds of the original (not real seconds). Count each `txn_id` once, or a duplicated swipe can push an innocent card over a threshold.
+7. **One alert per incident.** As more swipes arrive, the same incident can trigger a rule several times. Send only one alert for it.
 
 ---
 
 ## 1. Fraud Type: Impossible travel
 
-**What it is:** the same card is used in person at two places that are too far apart for the time between the swipes.
+The same card is used in person at two places too far apart for the time between the swipes.
 
-| step | attribute | rule |
+| Step | Field | Rule |
 |---|---|---|
-| Filter | `channel` | keep only `"in_person"`. Drop every `"online"` swipe |
+| Filter | `channel` | `"in_person"` only. Ignore `"online"` swipes |
 | Key by | `card_id` | |
-| Order by | `event_time` | ascending, within each card |
-| Compare | `lat`, `lon`, `event_time` | each swipe with the **previous in-person swipe on the same card by event time** |
-| Compute | distance | great-circle (haversine) distance in km, Earth radius 6371 km |
-| Compute | speed | `distance_km / hours_between_event_times` |
-| Alert if | speed | **greater than 900 km/h** (also alert if the time difference is 0 and the distance is above 0) |
+| Compare | `lat`, `lon`, `event_time` | each swipe with the **previous in-person swipe on the same card, by event time** |
+| Distance | | great-circle (haversine) distance in km, Earth radius 6371 km |
+| Speed | | `distance_km / hours_between_event_times` |
+| Alert if | | **speed > 900 km/h**, or the time difference is 0 and the distance is above 0 |
 
-**Report:** `card_id`, the `txn_id` of the later swipe in the pair, and its `event_time`.
+**Report:** `card_id`, and the `txn_id` and `event_time` of the later swipe.
 
-**Look-alikes to avoid:**
-- **Online purchases.** For `"online"` swipes, `lat`/`lon` is the merchant's registered address, often in another city. It is not where the card was. Including online swipes produces thousands of false alerts.
-- **Legitimate travelers.** Cardholders fly to other cities. A city swipe followed hours later by a swipe 1,000+ km away is normal at plane speed. Only the computed speed separates the two.
-- **Shared cards.** Some cards are also carried by an authorized user (a spouse, child or business partner) who is in another city, while the owner keeps swiping at home. These swipes fail the speed check but are legitimate. The only evidence is a `cardholder_note` on that card, posted earlier, naming the city and dates. Suppress an alert only when a note on the same `card_id` names the city the remote swipe is in **and** its dates include the swipe's date. A note about a trip next month explains nothing today.
-- **Late arrivals.** If a delayed swipe arrives after a newer one, comparing it with "the last swipe received", or using arrival time as the clock, invents false impossibilities. When a late swipe arrives, place it by `event_time` and check it against both its predecessor and its successor.
+**Watch out for:**
+- **Online purchases.** Their `lat`/`lon` is the merchant's home address, not where the card was. Including them causes thousands of false alerts.
+- **Real travelers.** A swipe in one city and another 1,000+ km away several hours later is a normal flight. Only the speed tells them apart.
+- **Shared cards.** Some cards have a second user (a spouse, child or business partner) in another city. Their swipes fail the speed check but are legitimate. The only evidence is an earlier `cardholder_note` on that card. Skip the alert only if a note on the same `card_id` names the city of the remote swipe **and** its dates include the swipe's date.
+- **Late swipes.** When a late swipe arrives, put it in place by `event_time` and check it against both the swipe before it and the swipe after it.
 
-**State per card:** recent in-person swipes (`event_time`, `lat`, `lon`, `txn_id`), ordered by `event_time`, kept for a few simulated hours; plus any notes on the card that cover today (city, location, date range), kept until the end of the round.
+**State per card:** recent in-person swipes (`event_time`, `lat`, `lon`, `txn_id`) for a few simulated hours, plus any notes on the card that cover today.
 
 ### Cardholder notes and the LLM
 
-Notes matter only for pattern 1: they are how you tell an authorized user's legitimate remote swipes from fraud. Patterns 2–4 never need the LLM. Notes are free text, so extracting the city and dates reliably is a job for a language model. A note that explains remote swipes is always posted (by `event_time`) before those swipes, and notes are never delayed, so if you process notes as they arrive you will usually have the answer before you need it. Use a free hosted model from NVIDIA:
+Notes are free text, so use a language model to pull out the city and dates. Only pattern 1 needs this. A note that explains remote swipes is always posted before those swipes, and notes are never late, so if you process notes as they arrive you'll usually have the answer in time.
 
-- **Get a key.** Sign in at [build.nvidia.com](https://build.nvidia.com), open any model's page, and generate a free API key. The API is OpenAI-compatible: base URL `https://integrate.api.nvidia.com/v1`.
-- **Pick a model.** Good choices for short JSON extraction: `meta/llama-3.3-70b-instruct` (most reliable), `qwen/qwen3-next-80b-a3b-instruct`, or `meta/llama-3.1-8b-instruct` (fastest).
+Use a free hosted model from NVIDIA:
 
-Keep these constraints in mind:
-
-- **Rate limit.** The free account allows **40 requests per minute**, shared across all your calls, so choose when to call wisely. There are about 90 notes per round, at no more than about 15 per real minute, so one call per note fits. **Never call the model per swipe.**
-- **Structured output.** Ask for JSON such as `{"is_travel": true, "city": "Phoenix", "start": "2030-01-06", "end": "2030-01-10"}`, and give the model the note's `event_time` so it can resolve "today" and "Sunday". Validate the reply and retry or skip on malformed output; do not let one bad reply crash the consumer.
-- **Latency and failure.** A call takes seconds and can fail. Call the model asynchronously, or from a separate consumer of the notes, so swipe processing never waits on it. Decide what happens to a pattern 1 alert while its card's note is still being processed.
-- **Location.** Turn the extracted city into coordinates (the model can return approximate `lat`/`lon`, or use a small lookup table) and treat a remote swipe within about 100 km of it as matching.
-- **Reproducibility.** Use temperature 0 and record the model name you used.
-
+- **Get a key.** Sign in at [build.nvidia.com](https://build.nvidia.com), open any model's page, and generate a free API key. The API works like OpenAI's, with base URL `https://integrate.api.nvidia.com/v1`.
+- **Pick a model.** `meta/llama-3.3-70b-instruct` is the most reliable. `qwen/qwen3-next-80b-a3b-instruct` and `meta/llama-3.1-8b-instruct` (fastest) also work.
+- **Stay under the rate limit.** The free account allows **40 requests a minute**. There are about 90 notes per round, at most about 15 a minute, so one call per note is fine. **Never call the model once per swipe.**
+- **Ask for JSON**, such as `{"is_travel": true, "city": "Phoenix", "start": "2030-01-06", "end": "2030-01-10"}`. Include the note's `event_time` so the model can work out "today" or "Sunday". Check the reply, and retry or skip if it's malformed. Don't let one bad reply crash your consumer.
+- **Don't make swipes wait.** A call takes seconds and can fail. Call the model asynchronously or from a separate consumer, and decide what to do with a pattern 1 alert while its card's note is still being processed.
+- **Match by distance.** Turn the city into coordinates (ask the model for approximate `lat`/`lon`, or use a small lookup table). A remote swipe within about 100 km of that point counts as a match.
+- **Be consistent.** Use temperature 0 and note which model you used.
 
 ---
 
 ## 2. Fraud Type: Card testing
 
-**What it is:** a thief checks that a stolen card works by making many tiny purchases in a short time.
+A thief checks that a stolen card works by making many tiny purchases in a short time.
 
-| Step | Attribute | Rule |
+| Step | Field | Rule |
 |---|---|---|
-| Filter | `amount` | keep swipes with **`amount < 2.00`** (strictly less than) |
-| Channel | `channel` | include both `"online"` and `"in_person"` |
+| Filter | `amount` | **`amount < 2.00`**, online or in person |
 | Key by | `card_id` | |
-| Order by | `event_time` | ascending, within each card |
-| Window | `event_time` | any **10-minute** span. Use a sliding window, not fixed clock-aligned buckets, which can split a burst across two buckets |
-| Alert if | count | **5 or more** tiny swipes on one card within 10 minutes |
+| Window | `event_time` | any **10-minute** span. Use a sliding window, not fixed buckets, which can split a burst in two |
+| Alert if | | **5 or more** tiny swipes on one card within 10 minutes |
 
-**Report:** `card_id`, the `txn_id`s in the window, and as `event_time` the time of the swipe that completed the count (the fifth tiny swipe).
+**Report:** `card_id`, the `txn_id`s in the window, and the `event_time` of the fifth tiny swipe.
 
-**Look-alikes to avoid:**
-- **Transit commuters.** `category` `"transit"` fares are small and recur several times a day on the same card, but they are at one or two merchants and spaced 30+ minutes apart. A rule that counts tiny swipes per day, or ignores the 10-minute window, flags them.
-- **Out-of-order probes.** One probe in a burst may arrive minutes late. If you count by arrival, the burst can look like 4 swipes and then 1 more, and you miss it.
+**Watch out for:**
+- **Transit commuters.** Transit fares are small and repeat through the day, but they're at one or two merchants and 30+ minutes apart. Counting tiny swipes per day, instead of per 10 minutes, flags them.
+- **Late probes.** If one swipe in a burst arrives minutes late, counting by arrival makes the burst look like 4 swipes and then 1, and you miss it.
 
-Card-testing probes usually hit a different `merchant_id` each time. That is consistent with the fraud, but it is not required for the rule.
-
-**State per card:** `event_time` (and `txn_id`) of tiny swipes from the last 10+ minutes.
+**State per card:** `event_time` and `txn_id` of tiny swipes from the last 10+ minutes.
 
 ---
 
 ## 3. Fraud Type: Test then cash-out
 
-**What it is:** a thief makes one or two tiny test purchases, then, within minutes, a large purchase of something easy to resell.
+A thief makes one or two tiny test purchases, then, within minutes, a large purchase of something easy to resell.
 
-| Step | Attribute | Rule |
+| Step | Field | Rule |
 |---|---|---|
 | Key by | `card_id` | |
-| Order by | `event_time` | ascending, within each card |
-| Step A (probe) | `amount` | **1 or 2** swipes with `amount < 2.00` |
-| Step B (cash-out) | `amount`, `category` | a swipe with **`amount >= 500.00`** and `category` **`"electronics"` or `"gift_card"`** |
-| Sequence | `event_time` | step B comes **after** step A, **within about 15 minutes** of the last probe |
-| Channel | `channel` | either step can be online or in person |
-| Alert on | step B | |
+| Probe | `amount` | **1 or 2** swipes with `amount < 2.00` |
+| Cash-out | `amount`, `category` | **`amount >= 500.00`** and `category` is **`"electronics"` or `"gift_card"`** |
+| Timing | `event_time` | cash-out comes **after** the probes, **within about 15 minutes** of the last one |
+| Alert on | | the cash-out swipe. Either step can be online or in person |
 
-**Report:** `card_id`, the `txn_id` of the large purchase, and its `event_time`.
+**Report:** `card_id`, and the `txn_id` and `event_time` of the large purchase.
 
-**Look-alikes to avoid:**
-- **Legitimate big purchases.** People buy laptops and gift cards. A large electronics or gift-card purchase with **no** tiny swipe shortly before it is not fraud.
-- **Card testing.** Five or more tiny swipes is pattern 2. Cash-out needs one or two probes followed by the large purchase.
-- **Order of arrival.** The large purchase can arrive before its probes. Hold a large purchase for a short while so a late probe can still complete the sequence, and decide at `EOS` at the latest.
+**Watch out for:**
+- **Normal big purchases.** People buy laptops and gift cards. A large purchase with **no** tiny swipe shortly before it isn't fraud.
+- **Card testing.** Five or more tiny swipes is pattern 2, not this one.
+- **Arrival order.** The large purchase can arrive before its probes. Hold it for a while so a late probe can still match, and decide by `EOS` at the latest.
 
-This is a small per-card state machine (no probe → probe seen → cash-out). Consider sharing the per-card tiny-swipe history with pattern 2 instead of building it twice.
+Pattern 2 also tracks tiny swipes per card, so consider sharing that history instead of building it twice.
 
-**State per card:** recent tiny swipes (last ~15 minutes) and any recent large electronics or gift-card purchase waiting to be matched.
+**State per card:** tiny swipes from the last ~15 minutes, and any large electronics or gift-card purchase waiting for a match.
 
 ---
 
 ## 4. Fraud Type: Merchant burst
 
-**What it is:** a compromised merchant terminal suddenly processes a spike of many **different** cards in a few minutes, far above that merchant's normal traffic.
+A compromised merchant terminal suddenly processes many **different** cards in a few minutes, far more than that merchant normally sees.
 
-| Step | Attribute | Rule |
+| Step | Field | Rule |
 |---|---|---|
 | Key by | `merchant_id` | **not** `card_id` |
-| Order by | `event_time` | ascending, within each merchant |
 | Count | `card_id` | **distinct** cards per merchant in a short sliding window (a few minutes) |
-| Baseline | `merchant_id`, `event_time` | that merchant's own normal distinct-card rate, for example over the preceding hours |
-| Alert if | ratio | the short-window count is **dozens of cards** and **many times** that merchant's own baseline |
-| Exclude | `category`, `BOS.venue_events` | swipes at `category` `"venue"` around the scheduled `event_start` times listed in the `BOS` message |
+| Baseline | | that merchant's own normal rate, for example over the previous few hours |
+| Alert if | | the short-window count is **dozens of cards** and **many times** the merchant's baseline |
+| Exclude | `category`, `BOS.venue_events` | `"venue"` swipes in the hour around a scheduled `event_start` |
 
-**Report:** `merchant_id`, and as `event_time` the time of the swipe that pushed the count over your threshold (a swipe inside the spike, not the start of your window).
+**Report:** `merchant_id`, and the `event_time` of the swipe that pushed the count over your threshold (not the start of your window).
 
-**Look-alikes to avoid:**
-- **Busy merchants.** Popular grocery stores and coffee shops routinely see dozens of cards in 10 minutes at peak hours. One fixed threshold for all merchants flags them. Compare each merchant with its own baseline.
-- **Venue rushes.** Stadiums and concert venues see a legitimate surge of cards before each scheduled event. The `BOS` message at the start of each round includes `venue_events`, a list of that day's scheduled events, each with the venue's `merchant_id` and the event's `event_start` time. A surge of cards at that merchant in the hour around `event_start` is a legitimate crowd, not a burst.
-- **Repeat cards.** Count distinct `card_id`s, not swipes.
+**Watch out for:**
+- **Busy merchants.** Popular grocery stores and coffee shops see dozens of cards in 10 minutes at peak times. A single threshold for every merchant flags them. Compare each merchant with its own baseline.
+- **Venue crowds.** Stadiums and concert venues get a rush of cards before each event. The `BOS` message lists the day's events in `venue_events`, with each venue's `merchant_id` and `event_start`. A surge in the hour around `event_start` is a crowd, not fraud.
+- **Repeat cards.** Count distinct cards, not swipes.
 
-**Partitioning:** if your swipes topic is keyed by `card_id`, one merchant's swipes are spread across partitions and consumers. Either repartition into a second topic keyed by `merchant_id`, or explain in your Canvas answers what approximation you accept instead.
+**Partitioning:** if your swipes topic is keyed by `card_id`, one merchant's swipes are spread across partitions. Either add a second topic keyed by `merchant_id`, or explain in your Canvas answers what shortcut you took instead.
 
-**State per merchant:** `card_id`s seen in the short window, plus a rolling count or rate for the baseline.
-
----
-
-## Summary of detection rules
-
-Here are some rules for detecting patterns in fraud types 1–4 from above, in one table.
-
-| # | Key | Filter | Window / Sequence | Alert When |
-|---|---|---|---|---|
-| 1 | `card_id` | `channel == "in_person"` | consecutive swipes by `event_time` | speed > 900 km/h, unless a note on the card names that city and covers today |
-| 2 | `card_id` | `amount < 2.00` | sliding 10 min | count ≥ 5 |
-| 3 | `card_id` | `amount < 2.00`, then `amount >= 500.00` with `category in ("electronics","gift_card")` | probe(s) then large within ~15 min | 1–2 probes followed by large |
-| 4 | `merchant_id` | exclude venues at scheduled events | short sliding window vs. own baseline | dozens of distinct cards, many times normal |
-
-Patterns 1 and 2 have exact thresholds. Patterns 3 and 4 are described more loosely on purpose, so tune them against the practice rounds.
+**State per merchant:** cards seen in the short window, plus a running count or rate for the baseline.
 
 ---
 
@@ -476,7 +462,7 @@ The project is worth 100 points.
 
 **Graded run (50, scored automatically)**
 
-| Item | Points | How it is measured |
+| Item | Points | How It Is Measured |
 |---|---|---|
 | Detection accuracy | 40 | 10 per pattern (1–4): 10 × F1 ÷ 0.90, capped at 10. An F1 of 0.90 or higher earns full credit. |
 | Lossless capture | 5 | your `events_received` equals `EOS.total_events` |
@@ -507,7 +493,7 @@ The project is worth 100 points.
 
 Your stack sends two kinds of requests to the grader at `http://8zbjmo41-data.pods.uvarc.io`:
 
-| when | request | what it carries |
+| When | Request | What It Carries |
 |---|---|---|
 | during the round, as soon as you find fraud | `POST /alert` | one alert, or a JSON array of alerts |
 | within 60 seconds after `EOS` | `POST /submit` | one final message saying you're done |
@@ -567,7 +553,7 @@ A successful reply (HTTP 200) looks like this. It never tells you whether an ale
 - `duplicates`: alerts identical to ones you already sent. They count once.
 - `stream_time`: where the stream was, in simulated time, when your alert arrived. Compare it with your alert's `event_time` to see how quickly you're alerting.
 
-| HTTP | meaning |
+| HTTP | Meaning |
 |---|---|
 | 400 | bad JSON, missing `round_id` or `event_time`, unknown `pattern`, or more than one `round_id` in a request |
 | 401 | missing or unknown token |
@@ -621,7 +607,7 @@ For a practice round, the reply includes your score:
 - You can submit for any of the last 12 practice rounds, as many times as you like.
 - For your production round, the reply only confirms receipt (`status`, `round_id`, `student_id`, `secs_after_eos`, `on_time`, `alerts_received`). Scores come out after the Canvas deadline.
 
-| HTTP | meaning |
+| HTTP | Meaning |
 |---|---|
 | 400 | bad JSON, missing `round_id`, or alerts included |
 | 401 | missing or unknown token |
@@ -638,7 +624,7 @@ Two simulated hours can be as long as 3 real minutes early in the round, or as s
 
 **Score.** For each pattern:
 
-| measure | definition |
+| Measure | Definition |
 |---|---|
 | precision | alerts that match a case (on time or late) ÷ alerts you sent |
 | recall | cases caught on time ÷ cases planted |
