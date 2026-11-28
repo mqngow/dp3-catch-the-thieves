@@ -1,7 +1,5 @@
 # DP3: Catch the Thieves :credit_card:
 
-[![](https://img.shields.io/badge/Copy%20this%20Repo-%E2%86%92-1f883d?style=for-the-badge&logo=github&labelColor=197935)](https://github.com/uvasds-systems/dp3-catch-the-thieves/generate)
-
 A server streams a full day of credit card swipes from a fictional city, sped up to about 19 minutes. Hidden in that stream are four kinds of fraud. Your job is to build a pipeline that catches them while the stream is running and reports each one to a grader.
 
 The fraud rules themselves are simple. The hard part is the data: it comes in fast (up to about 480 messages a second), some of it arrives late and out of order, some of it is sent twice, and you can't rewind the stream if you miss something.
@@ -23,12 +21,16 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 
 ## Steps
 
-1. **Get your token.** See [Authentication](#authentication).
-2. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build).
-3. **Write the four detectors.** See [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14).
-4. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored. See [Submission](#submission).
-5. **Do your one graded run** against the production stream, no later than the round that starts at **11:40 pm Eastern on Wednesday, December 9**. You only get one.
-6. **Answer the Canvas questions and turn in your code.** See [Deliverables](#deliverables).
+1. **Copy this repo** to your own GitHub account. It is a template, so the button below makes a fresh copy for you.
+
+   [![](https://img.shields.io/badge/Copy%20this%20Repo-%E2%86%92-1f883d?style=for-the-badge&logo=github&labelColor=197935)](https://github.com/uvasds-systems/dp3-catch-the-thieves/generate)
+
+2. **Get your token.** See [Authentication](#authentication).
+3. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build).
+4. **Write the four detectors.** See [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14).
+5. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored. See [Submission](#submission).
+6. **Do your one graded run** against the production stream, no later than the round that starts at **11:40 pm Eastern on Wednesday, December 9**. You only get one.
+7. **Answer the Canvas questions and turn in your code.** See [Deliverables](#deliverables).
 
 ## Things to know up front
 
@@ -63,21 +65,42 @@ An authentication token has been generated for each student. Visit `http://8zbjm
 
 ### Stream / Endpoint Details
 
-- **Practice server:** `ws://8zbjmo41-data.pods.uvarc.io/practice?token=<your-token>`. Connections without a valid token are refused with HTTP 401. On connect the server sends one `HELLO` message with your student ID and the seconds remaining until the next round starts; it is not a data message and is not counted in `EOS.total_events`. **You can connect to this as many times as you like.**
-- **Production server:** `ws://8zbjmo41-data.pods.uvarc.io/production?token=<your-token>`. Production rounds run on the same schedule as practice rounds, as a separate stream. The structure is identical to practice (message formats, schedule, connection handling); only the content varies. **Counts are the same in every practice round, and different in production.** Every practice round has the same number of fraud cases per pattern, decoys, minutes-late events and cardholder notes. Each production round changes them: fraud cases and decoys by up to ±10%, minutes-late events and notes by up to ±9%. Do not hard-code or tune to the practice counts. **You get exactly one production run:**
-  - Connect while a production round is *waiting* to start. Your run begins when your connection receives that round's `BOS`. Connecting and disconnecting before the `BOS` does not use your run.
-  - You cannot start a run in the middle of a round. If you connect while a production round is already streaming, your connection waits for the next round, and your run begins with that round's `BOS`.
-  - If your connection drops during your run, reconnect right away: you rejoin your own round where the stream is now. Anything sent while you were disconnected is lost.
-  - After your round's `EOS`, the server closes your connection. Any later connection is refused (HTTP 403, "you have already used your one production run").
-  - One connection per token at a time; a second simultaneous connection is refused (HTTP 409).
-  - Only you can send alerts and submit for your production round.
-  - **Production closes at 11:59 pm Eastern on Wednesday, December 9.** No production round starts after that time: the last one starts at **11:40 pm Eastern** (04:40 UTC on December 10) and its final submission is due by midnight. After that, `/production` refuses all connections (HTTP 403, "production is closed"). Do not wait for the last round; if something goes wrong there is no later one.
-- A new round starts at **:00, :20 and :40** past every hour (UTC). Each round replays one simulated day of city activity (200,000 swipes from about 3,000 cards, plus about 90 free-text cardholder notes) in about 19 real minutes. The message rate grows steadily through the round.
-- Both endpoints handle connections the same way. On connect you receive a `HELLO` message naming the round your connection will receive and the seconds until it starts. After that you receive nothing until that round's `BOS`. If you connect while a round is already streaming, you wait for the next round. The exception is a reconnect: if your connection drops during a round whose `BOS` you received, you rejoin that round where the stream is now. On `/production`, `HELLO` also says whether your run is `"unused"` or `"in_progress"` (see [Message formats](#message-formats)).
-- Every round opens with a `BOS` message and closes with an `EOS` message giving the exact number of data messages sent in that round, e.g. `{"type":"EOS","total_events":201080,"swipes":200000,"notes":90,"duplicates":990}` (`total_events` counts duplicate deliveries). Every delayed event is delivered before `EOS`. Write your producer to listen for the `BOS` signal to begin recording a full run until `EOS`.
-- **Nothing is replayed.** If your producer is not connected when a round starts, or drops messages, that data is gone.
+| endpoint | URL | how often |
+|---|---|---|
+| Practice | `ws://8zbjmo41-data.pods.uvarc.io/practice?token=<your-token>` | as often as you like |
+| Production | `ws://8zbjmo41-data.pods.uvarc.io/production?token=<your-token>` | once, for your grade |
 
-**Reconnect if the WebSocket drops.** Wrap your connection in a loop: if it closes or errors before `EOS`, connect again with the same URL and token within a second or two. During a round you already joined, the reconnect puts you back in that round (on `/production`, the same run; `HELLO` says `"in_progress"`). Messages sent while you were disconnected are not resent, so reconnect quickly and count what you received. On `/production`, a reconnect can briefly get HTTP 409 while the server still holds your old connection; keep retrying. Stop on 401 or 403 (bad token, run already used, production closed). A minimal Python producer loop with the `websocket-client` library:
+**How a round works**
+
+- Rounds start at **:00, :20 and :40** past every hour (UTC) and last about 19 minutes. Each one is a simulated day: 200,000 swipes from about 3,000 cards, plus about 90 cardholder notes.
+- When you connect, you get a `HELLO` message saying which round you'll receive and how long until it starts. `HELLO` is not data: don't write it to Kafka. After that, nothing arrives until the round's `BOS`.
+- If you connect while a round is already running, you wait for the next one.
+- The round ends with `EOS`, which gives the exact number of data messages sent. Every late event arrives before `EOS`.
+- Nothing is replayed. If you aren't connected, or your producer drops messages, that data is gone. Record everything from `BOS` to `EOS`.
+
+**Practice vs. production**
+
+Both use the same message formats and schedule. Every practice round has the same number of fraud cases, decoys, late events and notes. Production rounds vary these by up to about 10%, so don't tune your code to the practice counts.
+
+**Your one production run**
+
+- Connect before a production round starts. Your run begins when you receive that round's `BOS`. Connecting and disconnecting before `BOS` doesn't use up your run.
+- After `EOS`, the server closes your connection, and any later connection is refused.
+- Only one connection per token at a time.
+- The last production round starts at **11:40 pm Eastern on Wednesday, December 9** (04:40 UTC December 10). Production closes at 11:59 pm. Don't wait for the last round: if something goes wrong, there's no later one.
+
+**If the connection drops**
+
+Reconnect right away, with the same URL and token. If you were in the middle of a round, you rejoin it where the stream is now (on production, it's still your same run, and `HELLO` says `"in_progress"`). Anything sent while you were disconnected is lost.
+
+| HTTP code | meaning | what to do |
+|---|---|---|
+| 401 | bad or missing token | stop |
+| 403 | production run already used, or production closed | stop |
+| 409 | another connection with your token is still open (common right after a drop) | retry |
+| 503 | server not ready | retry |
+
+A minimal producer loop using `websocket-client`:
 
 ```python
 import json, os, time
