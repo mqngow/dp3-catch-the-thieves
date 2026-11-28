@@ -264,19 +264,24 @@ These examples connect to a 3-broker cluster from your laptop (`127.0.0.1:19092,
 
 ## Keeping up with the stream
 
-- **Throughput.** The send rate climbs from about 40 to about 480 messages per second, and the last 5 minutes of a round carry roughly half of all messages. Your pipeline must sustain at least **500 msg/s**, or it will fall behind at the end of the round, exactly when you need to flush and submit within 60 seconds. Every practice submission reports `secs_after_eos`, so measure your margin before the graded run.
-- **Common causes of falling behind:** one Redis round trip per operation (use pipelining), committing Kafka offsets after every message (commit in batches), and calling the LLM from the swipe path.
-- **Memory.** To stay within the Docker Desktop limits (see [What to build](#what-to-build)), give each Redpanda broker a memory budget (`--memory`) and set Redis `maxmemory` so neither grows until the container is killed. Check usage with `docker stats`.
-- **Multiple partitions and consumers.** Partitioning `swipes` and running several consumers is a good way to scale. If you do:
-  - Choose the partition key to fit your detectors. Keying by `card_id` keeps each card's swipes and notes together. Merchant-based detection then needs a second topic keyed by `merchant_id`, or shared Redis structures.
-  - `EOS` is a single message, so it lands on only one partition unless you send it to every partition. Your submitter must confirm that every consumer has finished before it collects alerts.
-  - Writing `EOS` to every partition is one approach. You are welcome to devise other ways to determine that the stream has stopped reaching the other partitions, for example no messages for N seconds, or zero consumer lag on every partition. Explain the method you chose in your Canvas answers.
+Your pipeline needs to handle at least **500 messages a second** (see [Things to know up front](#things-to-know-up-front)). If it can't, it falls behind at the end of the round, right when you need to finish and submit within 60 seconds. Every practice `/submit` reply includes `secs_after_eos`, so check how much margin you have before the graded run.
+
+**Common reasons pipelines fall behind:**
+- One Redis call per operation. Use pipelining to send several at once.
+- Committing Kafka offsets after every message. Commit in batches.
+- Calling the LLM while processing swipes. Keep it separate.
+
+**Memory.** Give Redpanda a memory limit (`--memory`) and Redis a `maxmemory` setting, so neither grows until Docker kills it. Check usage with `docker stats`.
+
+**Running several consumers.** Splitting `swipes` into partitions and running more than one consumer is a good way to speed things up. If you do:
+- Pick a partition key that fits your detectors. Keying by `card_id` keeps each card's swipes and notes together, but merchant bursts (pattern 4) then need a second topic keyed by `merchant_id`, or shared state in Redis.
+- `EOS` is one message, so it only lands on one partition. Before submitting, your submitter has to know that **every** consumer is done. You can write `EOS` to every partition, wait until no messages arrive for some number of seconds, or check that every partition has zero consumer lag. Explain your choice in your Canvas answers.
 
 ---
 
 # Detecting fraud patterns 1–4
 
-These four patterns are the only ones you detect and the only ones graded. Each one has legitimate activity mixed in that looks similar. You're scored on precision (your alerts are real fraud) and recall (you caught the fraud in time), separately for each pattern. See [How you are scored](#how-you-are-scored).
+These four patterns are the only ones you detect and the only ones graded. Each one has legitimate activity mixed in that looks similar. You're scored on precision (your alerts are real fraud) and recall (you caught the fraud in time), separately for each pattern. The two are combined into an **F1 score**, a number from 0 to 1 that is only high when precision and recall are both high. See [How you are scored](#how-you-are-scored).
 
 ## Summary of detection rules
 
