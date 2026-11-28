@@ -29,7 +29,7 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 3. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build).
 4. **Write the four detectors.** See [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14).
 5. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored. See [Submission](#submission).
-6. **Do your one graded run** against the production stream, no later than the round that starts at **11:40 pm Eastern on Wednesday, December 9**. You only get one.
+6. **Do your one graded run** against the production stream (change `WS_ENDPOINT` from `practice` to `production` in `docker-compose.yml`), no later than the round that starts at **11:40 pm Eastern on Wednesday, December 9**. You only get one.
 7. **Answer the Canvas questions and turn in your code.** See [Deliverables](#deliverables).
 
 ## Things to know up front
@@ -42,18 +42,35 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 
 ## Contents
 
-- [The stream](#the-stream)
-- [What to build](#what-to-build)
-- [Keeping up with the stream](#keeping-up-with-the-stream)
+- [DP3: Catch the Thieves :credit\_card:](#dp3-catch-the-thieves-credit_card)
+  - [How it fits together](#how-it-fits-together)
+  - [Steps](#steps)
+  - [Things to know up front](#things-to-know-up-front)
+  - [Contents](#contents)
+  - [The stream](#the-stream)
+    - [Authentication](#authentication)
+    - [Stream / Endpoint Details](#stream--endpoint-details)
+      - [Message formats](#message-formats)
+  - [What to build](#what-to-build)
+    - [Reference code](#reference-code)
+  - [Keeping up with the stream](#keeping-up-with-the-stream)
 - [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14)
   - [Rules that apply to every pattern](#rules-that-apply-to-every-pattern)
-  - [1. Impossible travel](#1-fraud-type-impossible-travel)
-  - [2. Card testing](#2-fraud-type-card-testing)
-  - [3. Test then cash-out](#3-fraud-type-test-then-cash-out)
-  - [4. Merchant burst](#4-fraud-type-merchant-burst)
+  - [1. Fraud Type: Impossible travel](#1-fraud-type-impossible-travel)
+    - [Cardholder notes and the LLM](#cardholder-notes-and-the-llm)
+  - [2. Fraud Type: Card testing](#2-fraud-type-card-testing)
+  - [3. Fraud Type: Test then cash-out](#3-fraud-type-test-then-cash-out)
+  - [4. Fraud Type: Merchant burst](#4-fraud-type-merchant-burst)
   - [Summary of detection rules](#summary-of-detection-rules)
 - [Deliverables](#deliverables)
+    - [1. Graded-run submission](#1-graded-run-submission)
+    - [2. Canvas questions](#2-canvas-questions)
+    - [3. Code repository](#3-code-repository)
+    - [Grading](#grading)
 - [Submission](#submission)
+    - [Sending alerts: `POST /alert`](#sending-alerts-post-alert)
+    - [Final submission: `POST /submit`](#final-submission-post-submit)
+    - [How you are scored](#how-you-are-scored)
 
 ---
 
@@ -62,6 +79,20 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 ### Authentication
 
 An authentication token has been generated for each student. Visit `http://8zbjmo41-data.pods.uvarc.io/token/<your-computing-id>` to retrieve yours.
+
+Save it as an environment variable on your laptop so you never have to paste it into code. Add this line to your shell profile (`~/.zshrc` on a Mac, `~/.bashrc` on Linux or Git Bash), then open a new terminal:
+
+```
+export WS_TOKEN=<your-token>
+```
+
+On Windows (PowerShell), run this once, then open a new terminal:
+
+```
+setx WS_TOKEN <your-token>
+```
+
+`docker compose` reads `WS_TOKEN` from your shell and passes it into your containers. If it isn't set, `docker compose up` stops with an error telling you so.
 
 ### Stream / Endpoint Details
 
@@ -106,7 +137,7 @@ A minimal producer loop using `websocket-client`:
 import json, os, time
 import websocket   # pip install websocket-client
 
-URL = f"{os.environ['WS_URL']}?token={os.environ['WS_TOKEN']}"
+URL = f"{os.environ['WS_HOST']}/{os.environ['WS_ENDPOINT']}?token={os.environ['WS_TOKEN']}"
 
 def stream(handle):
     """Call handle(raw, msg) for every message from BOS through EOS, reconnecting on drops."""
@@ -305,7 +336,7 @@ Keep these constraints in mind:
 
 **What it is:** a thief checks that a stolen card works by making many tiny purchases in a short time.
 
-| step | attribute | rule |
+| Step | Attribute | Rule |
 |---|---|---|
 | Filter | `amount` | keep swipes with **`amount < 2.00`** (strictly less than) |
 | Channel | `channel` | include both `"online"` and `"in_person"` |
@@ -330,7 +361,7 @@ Card-testing probes usually hit a different `merchant_id` each time. That is con
 
 **What it is:** a thief makes one or two tiny test purchases, then, within minutes, a large purchase of something easy to resell.
 
-| step | attribute | rule |
+| Step | Attribute | Rule |
 |---|---|---|
 | Key by | `card_id` | |
 | Order by | `event_time` | ascending, within each card |
@@ -357,7 +388,7 @@ This is a small per-card state machine (no probe → probe seen → cash-out). C
 
 **What it is:** a compromised merchant terminal suddenly processes a spike of many **different** cards in a few minutes, far above that merchant's normal traffic.
 
-| step | attribute | rule |
+| Step | Attribute | Rule |
 |---|---|---|
 | Key by | `merchant_id` | **not** `card_id` |
 | Order by | `event_time` | ascending, within each merchant |
@@ -383,7 +414,7 @@ This is a small per-card state machine (no probe → probe seen → cash-out). C
 
 Here are some rules for detecting patterns in fraud types 1–4 from above, in one table.
 
-| # | key | filter | window / sequence | alert when |
+| # | Key | Filter | Window / Sequence | Alert When |
 |---|---|---|---|---|
 | 1 | `card_id` | `channel == "in_person"` | consecutive swipes by `event_time` | speed > 900 km/h, unless a note on the card names that city and covers today |
 | 2 | `card_id` | `amount < 2.00` | sliding 10 min | count ≥ 5 |
@@ -396,7 +427,7 @@ Patterns 1 and 2 have exact thresholds. Patterns 3 and 4 are described more loos
 
 # Deliverables
 
-| # | deliverable | when |
+| # | Deliverable | When |
 |---|---|---|
 | 1 | **Graded-run alerts and submission** (automatic, from your stack) | alerts during the round; final submission within 60 seconds of the graded round's `EOS` |
 | 2 | **Canvas questions** (7 questions) | after the graded run, by the deadline announced in class |
@@ -445,7 +476,7 @@ The project is worth 100 points.
 
 **Graded run (50, scored automatically)**
 
-| item | points | how it is measured |
+| Item | Points | How it is measured |
 |---|---|---|
 | Detection accuracy | 40 | 10 per pattern (1–4): 10 × F1 ÷ 0.90, capped at 10. An F1 of 0.90 or higher earns full credit. |
 | Lossless capture | 5 | your `events_received` equals `EOS.total_events` |
@@ -453,7 +484,7 @@ The project is worth 100 points.
 
 **Code repository (25)**
 
-| item | points |
+| Item | Points |
 |---|---|
 | `docker compose up` starts the whole stack with no manual steps, within the 2 CPU / 4 GiB limit | 5 |
 | Producer, detector(s), alert sender/submitter and the running-totals log are separate components, and Kafka topics are used as described in [What to build](#what-to-build) | 5 |
@@ -463,7 +494,7 @@ The project is worth 100 points.
 
 **Canvas answers (25)**
 
-| item | points |
+| Item | Points |
 |---|---|
 | Part A (question 1): your design | 7 |
 | Part B (questions 2–3): your numbers, checked against the server's records of your run | 5 |
@@ -474,14 +505,21 @@ The project is worth 100 points.
 
 # Submission
 
-Your stack talks to the grader in two ways, both with your token:
+Your stack sends two kinds of requests to the grader at `http://8zbjmo41-data.pods.uvarc.io`:
+
+| when | request | what it carries |
+|---|---|---|
+| during the round, as soon as you find fraud | `POST /alert` | one alert, or a JSON array of alerts |
+| within 60 seconds after `EOS` | `POST /submit` | one final message saying you're done |
+
+Both need these headers:
 
 ```
 Authorization: Bearer <your token>
 Content-Type: application/json
 ```
 
-**Reuse one HTTP connection, and retry on failure.** Opening a new connection occasionally takes 1 to 3 seconds; a reused connection takes tens of milliseconds per request. In Python, create one `requests.Session()` (or `httpx.Client()`) when your sender starts and send every request through it. The server or ingress may still close an idle connection, so catch connection errors and timeouts and retry the request a few times with a short pause. Retrying is safe: an identical alert sent twice is stored once (it is reported under `duplicates`). For your production `/submit`, a 409 saying a submission is already recorded means an earlier attempt got through.
+**Use one HTTP session and retry on failure.** A new connection can take 1–3 seconds to open; a reused one takes milliseconds. Create one `requests.Session()` when your sender starts and send everything through it. If a request fails or times out, retry it. Retrying is safe: an alert sent twice is only stored once.
 
 ```python
 import os, time
@@ -489,7 +527,7 @@ import requests
 
 GRADER = os.environ.get("GRADER_URL", "http://8zbjmo41-data.pods.uvarc.io")
 session = requests.Session()                         # one session for the whole run
-session.headers["Authorization"] = f"Bearer {os.environ['TOKEN']}"
+session.headers["Authorization"] = f"Bearer {os.environ['WS_TOKEN']}"
 
 def post(path, body, tries=5):
     """POST JSON to /alert or /submit, retrying on connection errors, timeouts and 5xx."""
@@ -504,69 +542,53 @@ def post(path, body, tries=5):
     raise RuntimeError(f"{path} failed after {tries} tries")
 ```
 
-### During the round: send each alert as soon as you raise it
+### Sending alerts: `POST /alert`
 
-```
-POST http://8zbjmo41-data.pods.uvarc.io/alert
-```
-
-The body is one alert, or a JSON array of alerts. Every alert includes the `round_id` from that round's `BOS` message:
+Send each alert as soon as you find it. Every alert includes the `round_id` from that round's `BOS` message. One example per pattern:
 
 ```json
 {"round_id": "20261204T142000Z", "pattern": "impossible_travel", "card_id": "C-017747", "txn_ids": ["tx093b93ee7595"], "event_time": "2030-01-08T09:14:01.077Z"}
+{"round_id": "20261204T142000Z", "pattern": "card_testing", "card_id": "C-552019", "txn_ids": ["tx...", "tx..."], "event_time": "2030-01-08T11:02:45.310Z"}
+{"round_id": "20261204T142000Z", "pattern": "test_then_cashout", "card_id": "C-310442", "txn_ids": ["tx..."], "event_time": "2030-01-08T15:40:12.004Z"}
+{"round_id": "20261204T142000Z", "pattern": "merchant_burst", "merchant_id": "M-44120", "event_time": "2030-01-08T19:31:07.880Z"}
 ```
 
-Other patterns use the same shape:
+- `event_time` must be the time of a swipe that's part of the incident: the swipe that triggered the alert for patterns 1 and 3, or the swipe that crossed your threshold for patterns 2 and 4. A time outside the incident counts as a false positive.
+- `txn_ids` is optional and not scored, but it helps you debug.
+- **You can't take an alert back.** Once sent, it counts, right or wrong.
+- The limit is **5,000 alerts per round**. There are only a few hundred real cases, so if you hit the limit, a detector is misfiring.
 
-```json
-{"round_id": "...", "pattern": "card_testing", "card_id": "C-552019", "txn_ids": ["tx...", "tx..."], "event_time": "2030-01-08T11:02:45.310Z"}
-{"round_id": "...", "pattern": "test_then_cashout", "card_id": "C-310442", "txn_ids": ["tx..."], "event_time": "2030-01-08T15:40:12.004Z"}
-{"round_id": "...", "pattern": "merchant_burst", "merchant_id": "M-44120", "event_time": "2030-01-08T19:31:07.880Z"}
-```
-
-- `pattern` is one of `impossible_travel`, `card_testing`, `test_then_cashout`, `merchant_burst`. Any other value is rejected with HTTP 400.
-- `event_time` must be the event time of a swipe that is part of the incident: the triggering swipe for patterns 1 and 3, and the swipe that crossed your threshold for patterns 2 and 4. A time before the incident's first swipe or after its last does not match the case and counts as a false positive.
-- `txn_ids` is optional and is not used for scoring, but it helps you debug.
-- **Alerts cannot be taken back.** Once sent, an alert counts, right or wrong. Decide before you send.
-- You can send at most **5,000 distinct alerts per round**. There are only a few hundred planted cases, so hitting the limit means a detector is misfiring.
-
-**What `/alert` sends back.** A successful reply (HTTP 200):
+A successful reply (HTTP 200) looks like this. It never tells you whether an alert was correct.
 
 ```json
 {"accepted": 1, "duplicates": 0, "stream_time": "2030-01-08T09:41:12.330Z"}
 ```
 
-- `accepted`: alerts stored from this request.
-- `duplicates`: alerts identical to ones you already sent this round. They are stored once and count once.
-- `stream_time`: how far the stream had progressed, in simulated time, when your alert arrived. Compare it with your alert's `event_time` to see how quickly you are alerting.
-- The reply never says whether an alert is correct.
-
-Errors (the reply body is `{"error": "..."}` with a message explaining the problem):
+- `duplicates`: alerts identical to ones you already sent. They count once.
+- `stream_time`: where the stream was, in simulated time, when your alert arrived. Compare it with your alert's `event_time` to see how quickly you're alerting.
 
 | HTTP | meaning |
 |---|---|
-| 400 | malformed alert: bad JSON, missing `round_id` or `event_time`, unknown `pattern`, or mixed `round_id`s in one request |
+| 400 | bad JSON, missing `round_id` or `event_time`, unknown `pattern`, or more than one `round_id` in a request |
 | 401 | missing or unknown token |
 | 404 | unknown `round_id` (only the last 12 rounds are accepted) |
-| 409 | the round has not started yet |
-| 429 | `"alert limit reached (5000 per round); your detector is producing too many alerts"`. The reply also gives `accepted`, `duplicates` and `rejected` counts for that request. Alerts beyond the limit are discarded. |
+| 409 | the round hasn't started yet |
+| 429 | you've hit the 5,000-alert limit; extra alerts are thrown away |
 
-### After `EOS`: send a final submission within 60 seconds
+### Final submission: `POST /submit`
 
-```
-POST http://8zbjmo41-data.pods.uvarc.io/submit
-```
+After `EOS`, wait for your detectors to finish, send any remaining alerts to `/alert`, then send this:
 
 ```json
 {"student_id": "abc1de", "round_id": "20261204T142000Z", "events_received": 201080}
 ```
 
-- `events_received` is the number of data messages (swipes and notes, duplicates included) your producer received from the WebSocket and wrote to Kafka. Compare it with `EOS.total_events`. A mismatch means you lost data.
-- Do not put alerts in this message. Send every alert to `/alert`, including the ones you flush at `EOS`, before you submit.
-- **Submit within 60 seconds of `EOS`.** An on-time submission of your graded run is worth 5 points (see [Grading](#grading)); a late or missing one earns 0 of those 5. Your accuracy score is the same either way.
-- **You get one `/submit` for your production run.** The server accepts the first one after `EOS` and refuses any later one with HTTP 409, so make sure your alerts are all sent first. Practice rounds accept as many submissions as you like.
+- `events_received` is the number of data messages (swipes and notes, duplicates included) your producer got from the WebSocket and wrote to Kafka. It should equal `EOS.total_events`. If it doesn't, you lost data.
+- Don't put alerts in this message.
+- **Send it within 60 seconds of `EOS`.** For your graded run, that's worth 5 points. Being late doesn't change your accuracy score.
+- **Production allows only one `/submit`.** Later ones get HTTP 409, so send all your alerts first. (If a retry of your `/submit` gets a 409, your earlier attempt went through.) Practice allows as many as you like.
 
-**What `/submit` sends back.** For practice rounds (HTTP 200):
+For a practice round, the reply includes your score:
 
 ```json
 {
@@ -594,24 +616,27 @@ POST http://8zbjmo41-data.pods.uvarc.io/submit
 }
 ```
 
-- `secs_after_eos` and `on_time`: when your `/submit` arrived; on time means within 60 seconds of `EOS`.
-- `score.score` is the round score (see [How you are scored](#how-you-are-scored)).
-- `total_events` is the round's `EOS.total_events`, for comparison with your `events_received`.
-- `alerts_received`: distinct alerts you sent to `/alert` for this round.
-- Per pattern: `alerts` you sent; `false_positives` (alerts matching no case); `cases` planted; `cases_found` (caught on time); `cases_found_late` (matched, but too late to count toward recall); `precision` (share of your alerts that matched a case, on time or late); `recall` (share of cases caught on time); and `f1`.
-- For your production round, `/submit` returns only a receipt: `status`, `round_id`, `student_id`, `secs_after_eos`, `on_time` and `alerts_received`. Scores are released after the Canvas deadline.
+- `score.score` is your round score (see [How you are scored](#how-you-are-scored)).
+- `cases_found` counts cases you caught on time. `cases_found_late` counts cases you caught too late to count toward recall.
+- You can submit for any of the last 12 practice rounds, as many times as you like.
+- For your production round, the reply only confirms receipt (`status`, `round_id`, `student_id`, `secs_after_eos`, `on_time`, `alerts_received`). Scores come out after the Canvas deadline.
 
-Errors: 400 (bad JSON, missing `round_id`, or alerts included), 401 (token), 404 (unknown `round_id`), 409 (`EOS` has not been sent yet for that round, or your production run already has a submission).
+| HTTP | meaning |
+|---|---|
+| 400 | bad JSON, missing `round_id`, or alerts included |
+| 401 | missing or unknown token |
+| 404 | unknown `round_id` |
+| 409 | `EOS` hasn't been sent yet for that round, or your production run already has a submission |
 
 ### How you are scored
 
-**Matching.** Each planted fraud case has an identifying card (or merchant, for bursts) and an event-time window that runs from the case's first swipe to its last. An alert matches a case if it has the same pattern, names that card or merchant, and its `event_time` falls inside the window. Each case counts once, no matter how many alerts match it. An alert that matches no case is a false positive.
+**Matching.** Each planted fraud case has a card (or a merchant, for bursts) and a time window running from the case's first swipe to its last. Your alert matches a case if it has the same pattern, names the same card or merchant, and its `event_time` falls inside that window. Each case counts once, however many alerts match it. An alert that matches no case is a false positive.
 
-**Timeliness.** Fraud has to be stopped while it is happening. A case becomes detectable when the stream sends its last swipe. Your alert is **on time** if it arrives before the stream has moved more than **2 simulated hours** past that point. For cases near the end of the day, alerts sent within 60 seconds after `EOS` are also on time. A late alert that matches a case is not a false positive, but it does not count toward recall.
+**Timeliness.** A case becomes detectable when its last swipe is sent. Your alert is **on time** if it arrives before the stream has moved more than **2 simulated hours** past that point. For cases near the end of the day, alerts sent within 60 seconds after `EOS` also count as on time. A late alert isn't a false positive, but it doesn't count toward recall.
 
-Two simulated hours lasts anywhere from about 3 real minutes (the busy morning, early in the round) down to about 25 real seconds (the late evening, when the stream is fastest). Collecting alerts and sending them all at `EOS` will score almost nothing.
+Two simulated hours can be as long as 3 real minutes early in the round, or as short as 25 real seconds near the end. If you save up alerts and send them all at `EOS`, you'll score almost nothing.
 
-**Score.** For each of patterns 1–4:
+**Score.** For each pattern:
 
 | measure | definition |
 |---|---|
@@ -619,8 +644,6 @@ Two simulated hours lasts anywhere from about 3 real minutes (the busy morning, 
 | recall | cases caught on time ÷ cases planted |
 | F1 | 2 × precision × recall ÷ (precision + recall); 0 if you sent no alerts or caught nothing |
 
-Your **round score** is the average of the four F1 values, from 0 to 1. Each pattern counts equally, however many cases it has. Precision and recall both matter: an alert on everything has high recall and almost no precision, and a very cautious rule has the reverse; either way F1 is low. A second alert on a case already matched is not a false positive. [Grading](#grading) explains how F1 becomes points.
+Your **round score** is the average of the four F1 values, from 0 to 1. Each pattern counts the same, no matter how many cases it has. Alerting on everything gets high recall but terrible precision; being too cautious does the opposite. [Grading](#grading) explains how F1 turns into points.
 
-**Expect your production numbers to differ from practice.** Every round is new data: different cards, merchants, timing and late events. Production rounds also vary the number of fraud cases and decoys (up to ±10%), minutes-late events and cardholder notes (up to ±9%). Practice rounds all have the **same counts** (cases, decoys, late events, notes) but different content, so your practice scores also move from round to round. Production rounds have **different counts** from practice as well as different content. Run several practice rounds and look at the range, not your best round. Your production precision and recall will be higher on some patterns and lower on others, and a rule tuned too tightly to practice data will lose more.
-
-**Practice rounds.** For practice rounds, `/submit` replies with your score: the round score, and for each pattern your alerts, false positives, cases found on time and late, precision, recall and F1. (For the graded round it only confirms receipt.) You can submit for any of the last 12 practice rounds, as often as you like. Use this to check your whole pipeline, and your timing, before the graded run.
+**Your production score will differ from practice.** Every round has different cards, merchants and timing, and production also has different counts (see [Practice vs. production](#stream--endpoint-details)). Run several practice rounds and look at the range of scores, not just your best one. Rules tuned too tightly to practice data tend to do worse in production.

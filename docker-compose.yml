@@ -72,8 +72,9 @@ services:
     container_name: producer
     environment:
       KAFKA_BROKER: redpanda-0:9092
-      WS_URL: ws://8zbjmo41-data.pods.uvarc.io/practice
-      WS_TOKEN: ${WS_TOKEN}
+      WS_HOST: ws://8zbjmo41-data.pods.uvarc.io
+      WS_ENDPOINT: practice   # change to "production" for your one graded run
+      WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
     networks:
       - stream_network
     depends_on:
@@ -86,6 +87,8 @@ services:
       KAFKA_BROKER: redpanda-0:9092
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      GRADER_URL: http://8zbjmo41-data.pods.uvarc.io
+      WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
     networks:
       - stream_network
     depends_on:
