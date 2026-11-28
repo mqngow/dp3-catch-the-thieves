@@ -1,24 +1,61 @@
 # DP3: Catch the Thieves :credit_card:
 
-In this project you will build a streaming pipeline that watches a live feed of credit card swipes from a fictional city and raises fraud alerts as they happen. The detection rules are not difficult. The challenge is doing it correctly when data arrives late and out of order, when the stream cannot be replayed, and when memory must stay bounded.
+[![](https://img.shields.io/badge/Copy%20this%20Repo-%E2%86%92-1f883d?style=for-the-badge&logo=github&labelColor=197935)](https://github.com/uvasds-systems/dp3-catch-the-thieves/generate)
 
-## Your goal: Detect as many cases of fraud as possible
+A server streams a full day of credit card swipes from a fictional city, sped up to about 19 minutes. Hidden in that stream are four kinds of fraud. Your job is to build a pipeline that catches them while the stream is running and reports each one to a grader.
 
-1. Connect to the practice stream and develop your code to recognize FOUR patterns of fraud in near real-time.
-2. Your code should submit fraud alerts as soon as possible after detecting them, one by one, and send a final submission after the run ends.
-3. Your submission at the end of the run will return scoring for you to analyze how many messages were sent vs. processed, how many of each fraud type were sent vs. detected, and other summary information.
-4. Once ready for a "real" graded run, connect to the production stream and submit the same alerts and final submission for grading.
+The fraud rules themselves are simple. The hard part is the data: it comes in fast (up to about 480 messages a second), some of it arrives late and out of order, some of it is sent twice, and you can't rewind the stream if you miss something.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    A[WebSocket stream] --> B[Producer]
+    B --> C[(Kafka: swipes)]
+    C --> D[Detectors]
+    D <--> R[(Redis)]
+    D --> E[(Kafka: fraud-alerts)]
+    E --> F[Alert sender]
+    F --> G[Grader]
+```
+
+Everything runs in Docker and starts with `docker compose up`. Details are in [What to build](#what-to-build).
+
+## Steps
+
+1. **Get your token.** See [Authentication](#authentication).
+2. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build).
+3. **Write the four detectors.** See [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14).
+4. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored. See [Submission](#submission).
+5. **Do your one graded run** against the production stream, no later than the round that starts at **11:40 pm Eastern on Wednesday, December 9**. You only get one.
+6. **Answer the Canvas questions and turn in your code.** See [Deliverables](#deliverables).
+
+## Things to know up front
+
+- A new round starts at **:00, :20 and :40** past every hour. Each round opens with a `BOS` message and ends with an `EOS` message.
+- The stream starts slow and speeds up over the 19 minutes, from about 40 messages a second at the start to about 480 at the end. Roughly half of all messages come in the last 5 minutes, so test that your pipeline can handle at least 500 a second.
+- Each swipe has an `event_time`. Use it as your clock, not the time on your computer.
+- Send each alert as soon as you find it. After `EOS`, you have **60 seconds** to send your final submission.
+- Your whole stack must run within **2 CPUs and 4 GiB of memory**.
+
+## Contents
+
+- [The stream](#the-stream)
+- [What to build](#what-to-build)
+- [Keeping up with the stream](#keeping-up-with-the-stream)
+- [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14)
+  - [Rules that apply to every pattern](#rules-that-apply-to-every-pattern)
+  - [1. Impossible travel](#1-fraud-type-impossible-travel)
+  - [2. Card testing](#2-fraud-type-card-testing)
+  - [3. Test then cash-out](#3-fraud-type-test-then-cash-out)
+  - [4. Merchant burst](#4-fraud-type-merchant-burst)
+  - [Summary of detection rules](#summary-of-detection-rules)
+- [Deliverables](#deliverables)
+- [Submission](#submission)
+
+---
 
 ## The stream
-
-A single 20-minute stream simulates 24 hours' worth of data (sped up 72x).
-
-Both the practice and production streams last for 19 minutes, with 1 minute of rest in-between. They begin at :00, :20, and :40 minutes of each hour.
-
-- Connect to the `/practice` endpoint to develop your producer and consumer(s).
-- Send fraud alerts to the `/alert` endpoint as they are found.
-- Finalize your round by submitting answers to the `/submit` endpoint. Practice rounds will get feedback on accuracy.
-- Once you have refined your stack, run it ONCE against the `/production` endpoint, submit your fraud alerts and final submission for grading.
 
 ### Authentication
 
@@ -40,34 +77,37 @@ An authentication token has been generated for each student. Visit `http://8zbjm
 - Every round opens with a `BOS` message and closes with an `EOS` message giving the exact number of data messages sent in that round, e.g. `{"type":"EOS","total_events":201080,"swipes":200000,"notes":90,"duplicates":990}` (`total_events` counts duplicate deliveries). Every delayed event is delivered before `EOS`. Write your producer to listen for the `BOS` signal to begin recording a full run until `EOS`.
 - **Nothing is replayed.** If your producer is not connected when a round starts, or drops messages, that data is gone.
 
-**Reconnect if the WebSocket drops.** Wrap your connection in a loop: if it closes or errors before `EOS`, connect again with the same URL and token within a second or two. During a round you already joined, the reconnect puts you back in that round (on `/production`, the same run; `HELLO` says `"in_progress"`). Messages sent while you were disconnected are not resent, so reconnect quickly and count what you received. On `/production`, a reconnect can briefly get HTTP 409 while the server still holds your old connection; keep retrying. Stop on 401 or 403 (bad token, run already used, production closed). A minimal Python producer loop with the `websockets` library:
+**Reconnect if the WebSocket drops.** Wrap your connection in a loop: if it closes or errors before `EOS`, connect again with the same URL and token within a second or two. During a round you already joined, the reconnect puts you back in that round (on `/production`, the same run; `HELLO` says `"in_progress"`). Messages sent while you were disconnected are not resent, so reconnect quickly and count what you received. On `/production`, a reconnect can briefly get HTTP 409 while the server still holds your old connection; keep retrying. Stop on 401 or 403 (bad token, run already used, production closed). A minimal Python producer loop with the `websocket-client` library:
 
 ```python
-import asyncio, json, os
-import websockets
+import json, os, time
+import websocket   # pip install websocket-client
 
-URL = os.environ["STREAM_URL"]   # ws://8zbjmo41-data.pods.uvarc.io/practice?token=...
+URL = f"{os.environ['WS_URL']}?token={os.environ['WS_TOKEN']}"
 
-async def stream(handle):
-    """Call handle(msg) for every message from BOS through EOS, reconnecting on drops."""
+def stream(handle):
+    """Call handle(raw, msg) for every message from BOS through EOS, reconnecting on drops."""
     while True:
         try:
-            async with websockets.connect(URL, max_size=None) as ws:
-                async for raw in ws:
-                    msg = json.loads(raw)
-                    if msg["type"] == "HELLO":
-                        print("HELLO", msg)          # not data; do not write it to Kafka
-                        continue
-                    handle(msg)                      # e.g. producer.produce("swipes", raw)
-                    if msg["type"] == "EOS":
-                        return
-        except websockets.InvalidStatus as e:
-            if e.response.status_code in (401, 403):
+            ws = websocket.create_connection(URL)
+            ws.settimeout(60)                        # no message for 60 s: treat the connection as dead
+            while True:
+                raw = ws.recv()
+                msg = json.loads(raw)
+                if msg["type"] == "HELLO":
+                    print("HELLO", msg)              # not data; do not write it to Kafka
+                    continue
+                handle(raw, msg)                     # e.g. producer.produce("swipes", value=raw)
+                if msg["type"] == "EOS":
+                    ws.close()
+                    return
+        except websocket.WebSocketBadStatusException as e:
+            if e.status_code in (401, 403):
                 raise                                # bad token, run used, or production closed
-            print("refused", e.response.status_code, "- retrying")   # 409 or 503
-        except (OSError, asyncio.TimeoutError, websockets.ConnectionClosed) as e:
+            print("refused", e.status_code, "- retrying")   # 409 or 503
+        except (OSError, websocket.WebSocketException) as e:
             print("connection lost:", e, "- reconnecting")
-        await asyncio.sleep(1)
+        time.sleep(1)
 ```
 
 The fields you will see most:
@@ -144,11 +184,35 @@ A stack that starts with `docker compose up` and contains at least:
 
 You choose how to design your Python modules, topic partitioning, Redis data structures and topic TTLs. You will explain those choices in your Canvas answers.
 
+### Reference code
+
+The course repo, [uvasds-systems/ds3022](https://github.com/uvasds-systems/ds3022), has working examples of each piece of this stack. Start from these instead of from scratch.
+
+**Producer**
+- [`06_kafka/bluesky/bluesky-producer.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/bluesky/bluesky-producer.py): reads a WebSocket and publishes to Kafka with quixstreams, and reconnects with backoff when the connection drops. The Kafka publishing is commented out; the notes at the top of the file explain how to turn it on.
+- [`06_kafka/throughput/backpressure-threaded.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/throughput/backpressure-threaded.py): buffers incoming messages so slow processing doesn't hold up reading from the socket.
+- [`06_kafka/throughput/`](https://github.com/uvasds-systems/ds3022/tree/main/06_kafka/throughput): files `1-` through `5-` each show a common mistake that makes a producer fall behind.
+
+**Detectors**
+- [`06_kafka/bluesky/bluesky-consumer.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/bluesky/bluesky-consumer.py): a quixstreams consumer that keeps counts in Redis.
+- [`06_kafka/partitions/consume.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/partitions/consume.py): several consumers splitting a topic's partitions in one consumer group.
+- [`06_kafka/windowing/synthetic_sliding_windows.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/windowing/synthetic_sliding_windows.py): sliding windows on event time, with a grace period for late events (useful for pattern 2).
+
+**Redis**
+- [`07_redis/basics.py`](https://github.com/uvasds-systems/ds3022/blob/main/07_redis/basics.py): setting keys and expiry times (TTLs).
+- [`07_redis/geosearch.py`](https://github.com/uvasds-systems/ds3022/blob/main/07_redis/geosearch.py): Redis geo commands, including distance between points (useful for pattern 1).
+
+These examples connect to a 3-broker cluster from your laptop (`127.0.0.1:19092,127.0.0.1:29092,127.0.0.1:39092`). In this project there is one broker. From inside a container, connect to `redpanda-0:9092` for Kafka and `redis:6379` for Redis. From your laptop, use `127.0.0.1:19092` and `127.0.0.1:6379`.
+
+**If you use Claude Code or another coding assistant:** clone the course repo next to this one (`git clone https://github.com/uvasds-systems/ds3022.git`) and tell your assistant to read the files listed above before writing your producer and detectors. They show the libraries and patterns used in this course (quixstreams, redis-py, `websocket-client`), and your assistant will match them more closely if it reads them first.
+
+**Limit Docker Desktop to 2 CPUs and 4 GB of memory.** Go to Settings → Resources and set the CPU limit to 2 and the memory limit to 4 GB. Build and test with those limits in place. Your whole stack has to run inside them.
+
 ## Keeping up with the stream
 
 - **Throughput.** The send rate climbs from about 40 to about 480 messages per second, and the last 5 minutes of a round carry roughly half of all messages. Your pipeline must sustain at least **500 msg/s**, or it will fall behind at the end of the round, exactly when you need to flush and submit within 60 seconds. Every practice submission reports `secs_after_eos`, so measure your margin before the graded run.
 - **Common causes of falling behind:** one Redis round trip per operation (use pipelining), committing Kafka offsets after every message (commit in batches), and calling the LLM from the swipe path.
-- **Resources.** Your whole stack must run within **2 CPUs and 4 GiB of memory**. In Docker Desktop, set Settings → Resources → CPU limit to 2 and Memory limit to 4 GiB, then develop and test under that cap. Give each Redpanda broker a memory budget (`--memory`) and set Redis `maxmemory` so neither grows until the container is killed. Check usage with `docker stats`.
+- **Memory.** To stay within the Docker Desktop limits (see [What to build](#what-to-build)), give each Redpanda broker a memory budget (`--memory`) and set Redis `maxmemory` so neither grows until the container is killed. Check usage with `docker stats`.
 - **Multiple partitions and consumers.** Partitioning `swipes` and running several consumers is a good way to scale. If you do:
   - Choose the partition key to fit your detectors. Keying by `card_id` keeps each card's swipes and notes together. Merchant-based detection then needs a second topic keyed by `merchant_id`, or shared Redis structures.
   - `EOS` is a single message, so it lands on only one partition unless you send it to every partition. Your submitter must confirm that every consumer has finished before it collects alerts.

@@ -1,2 +1,2 @@
 quixstreams
-websockets
+websocket-client
