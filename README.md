@@ -220,9 +220,11 @@ A stack that starts with `docker compose up` and contains at least:
   - No Kafka timestamp is set from `event_time` (it's in 2030, and Redpanda rejects future timestamps). Read `event_time` from the message value.
 
   You may change the partition count, partition key and topic retention. Explain your choices in your Canvas answers.
-- [ ] **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic.
-- [ ] **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand. **One consumer is enough if it keeps up; more is optional.**
+- [ ] **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic. **One detector consumer is enough if it keeps up; more is optional.**
+- [ ] **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand.
 - [ ] **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)). Write it to a file in a folder mounted from your laptop. The provided producer already logs its received, produced and delivered counts every 10 seconds to `logs/producer-<endpoint>-<timestamp>.log`. You need to add a running count of alerts written to `fraud-alerts`. Container output from `docker compose logs` is deleted by `docker compose down`.
+
+The detector(s) and the alert sender may run in one script and one container (the provided `consumer` service) or in separate ones. Either way, keep them as separate functions or modules, and pass alerts through the `fraud-alerts` topic, not in memory.
 
 You choose how to design your Python modules, topic partitioning, Redis data structures and topic TTLs, including any changes to the provided producer. You will explain those choices in your Canvas answers.
 
