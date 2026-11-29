@@ -23,7 +23,7 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 
 1. **Copy this repo** to your own GitHub account. It is a template, so the button below makes a fresh copy for you.
 
-   [![](https://img.shields.io/badge/Copy%20this%20Repo-%E2%86%92-1f883d?style=for-the-badge&logo=github&labelColor=197935)](https://github.com/uvasds-systems/dp3-catch-the-thieves/generate)
+   [![](https://img.shields.io/badge/Copy%20this%20Repo-%E2%86%92-1f883d?style=for-the-badge&logo=github&labelColor=197935)](https://github.com/new?template_name=dp3-catch-the-thieves&template_owner=uvasds-systems&visibility=private&name=dp3-catch-the-thieves)
 
 2. **Get your token and NVIDIA API key.** See [Authentication](#authentication).
 3. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build). Before you start, stop any other course stacks you have running (for example, run `docker compose down` in your `06_kafka` folder) to free up CPU and memory. `docker compose up` rebuilds your producer and consumer images each time, so code changes are always picked up.
