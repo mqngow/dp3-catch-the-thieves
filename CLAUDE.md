@@ -23,5 +23,5 @@ This repo is a student project ("DP3: Catch the Thieves"). The student is the de
   - `redis`: the Redis client
 - **Stack:** a `docker-compose.yml` stack with one producer and one or more consumers working together through Kafka topics. `docker compose up` must start the whole stack with no manual steps, within 2 CPU / 4 GiB. Check the Docker Compose configuration to verify these settings are in place.
 - **Configuration:** use global environment variables set in the shell or in the `environment:` blocks of `docker-compose.yml`. Do not use `.env` files.
-- **Secrets:** `WS_TOKEN` (stream and grader) and `NVIDIA_API_KEY` (LLM) come from the developer's shell and are passed to containers by `docker-compose.yml`. Read them with `os.environ`. Never hard-code, print, log, or commit them.
+- **Secrets:** `WS_TOKEN` (stream and grader) and `NVIDIA_API_KEY` (optional LLM for pattern 1) come from the developer's shell and are passed to containers by `docker-compose.yml`. Read them with `os.environ`. Never hard-code, print, log, or commit them.
 - **Dependencies:** each service lists its packages in its own `requirements.txt` (`producer/`, `consumer/`).

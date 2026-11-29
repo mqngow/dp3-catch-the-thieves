@@ -25,7 +25,7 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 
    [![](https://img.shields.io/badge/Copy%20this%20Repo-%E2%86%92-1f883d?style=for-the-badge&logo=github&labelColor=197935)](https://github.com/new?template_name=dp3-catch-the-thieves&template_owner=uvasds-systems&visibility=private&name=dp3-catch-the-thieves)
 
-2. **Get your token and NVIDIA API key.** See [Authentication](#authentication).
+2. **Decide whether to work alone or with a partner, then get your token** (and an NVIDIA API key if you use the optional LLM). See [Working alone or in pairs](#working-alone-or-in-pairs) and [Authentication](#authentication).
 3. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build). Before you start, stop any other course stacks you have running (for example, run `docker compose down` in your `06_kafka` folder) to free up CPU and memory. `docker compose up` rebuilds your producer and consumer images each time, so code changes are always picked up.
 4. **Write the four detectors.** See [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14).
 5. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored. See [Submission](#submission).
@@ -48,6 +48,7 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
   - [Things to know up front](#things-to-know-up-front)
   - [Contents](#contents)
   - [The stream](#the-stream)
+    - [Working alone or in pairs](#working-alone-or-in-pairs)
     - [Authentication](#authentication)
     - [Stream / Endpoint Details](#stream--endpoint-details)
       - [Message formats](#message-formats)
@@ -76,13 +77,17 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 
 ## The stream
 
+### Working alone or in pairs
+
+You may work alone or with one partner. A pair shares one repository, one stack and one token: pick one partner's token and use it for your production run. Using both partners' tokens on `/production` is not allowed. Each partner answers the Canvas questions separately.
+
 ### Authentication
 
 An authentication token has been generated for each student. Visit `http://8zbjmo41-data.pods.uvarc.io/token/<your-computing-id>` to retrieve yours.
 
-You also need a free NVIDIA API key for the LLM (see [Cardholder notes and the LLM](#cardholder-notes-and-the-llm)).
+If you use the optional LLM for pattern 1, you also need a free NVIDIA API key (see [Cardholder notes and the LLM](#cardholder-notes-and-the-llm)).
 
-Save both as environment variables on your laptop so you never have to paste them into code. Add this line to your shell profile (`~/.zshrc` on a Mac, `~/.bashrc` on Linux or Git Bash), then open a new terminal:
+Save them as environment variables on your laptop so you never have to paste them into code. Add these lines to your shell profile (`~/.zshrc` on a Mac, `~/.bashrc` on Linux or Git Bash), then open a new terminal:
 
 ```
 export WS_TOKEN=<your-token>
@@ -96,7 +101,7 @@ setx WS_TOKEN <your-token>
 setx NVIDIA_API_KEY <your-nvidia-key>
 ```
 
-`docker compose` reads both from your shell and passes them into your containers. If either isn't set, `docker compose up` stops with an error telling you so.
+`docker compose` reads them from your shell and passes them into your containers. If `WS_TOKEN` isn't set, `docker compose up` stops with an error telling you so. Skip `NVIDIA_API_KEY` if you don't use the LLM.
 
 ### Stream / Endpoint Details
 
@@ -108,7 +113,7 @@ setx NVIDIA_API_KEY <your-nvidia-key>
 **How a round works**
 
 - Rounds start at **:00, :20 and :40** past every hour (UTC) and last about 19 minutes. Each one is a simulated day: 200,000 swipes from about 3,000 cards, plus about 90 cardholder notes.
-- When you connect, you get a `HELLO` message saying which round you'll receive and how long until it starts. `HELLO` is not data: don't write it to Kafka. After that, nothing arrives until the round's `BOS`.
+- When you connect before the next run starts, you get a `HELLO` message saying which round you'll receive and how many seconds until it starts. `HELLO` is not data: don't write it to Kafka. After that, nothing arrives until the round's `BOS` message.
 - If you connect while a round is already running, you wait for the next one.
 - The round ends with `EOS`, which gives the exact number of data messages sent. Every late event arrives before `EOS`.
 - Nothing is replayed. If you aren't connected, or your producer drops messages, that data is gone. Record everything from `BOS` to `EOS`.
@@ -239,7 +244,7 @@ A stack that starts with `docker compose up` and contains at least:
 
 1. **Producer:** connects to the WebSocket and writes every message, losslessly, to a Kafka topic (for example `swipes`).
 2. **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic.
-3. **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand. **You may run more than one consumer.** 
+3. **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand. **One consumer is enough if it keeps up; more is optional.**
 4. **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)).
 
 You choose how to design your Python modules, topic partitioning, Redis data structures and topic TTLs. You will explain those choices in your Canvas answers.
@@ -279,7 +284,7 @@ Your pipeline needs to handle at least **500 messages a second** (see [Things to
 
 **Memory.** Give Redpanda a memory limit (`--memory`) and Redis a `maxmemory` setting, so neither grows until Docker kills it. Check usage with `docker stats`.
 
-**Running several consumers.** Splitting `swipes` into partitions and running more than one consumer is a good way to speed things up. If you do:
+**Running several consumers (optional).** One consumer is fine if it keeps up with 500 messages a second, and it avoids the coordination problems below. If yours can't keep up, splitting `swipes` into partitions and running more than one consumer is a good way to speed things up. If you do:
 - Pick a partition key that fits your detectors. Keying by `card_id` keeps each card's swipes and notes together, but merchant bursts (pattern 4) then need a second topic keyed by `merchant_id`, or shared state in Redis.
 - `EOS` is one message, so it only lands on one partition. Before submitting, your submitter has to know that **every** consumer is done. You can write `EOS` to every partition, wait until no messages arrive for some number of seconds, or check that every partition has zero consumer lag. Explain your choice in your Canvas answers.
 
@@ -293,7 +298,7 @@ These four patterns are the only ones you detect and the only ones graded. Each 
 
 | # | Pattern | Key | What To Look For | Alert When |
 |---|---|---|---|---|
-| 1 | Impossible travel | `card_id` | consecutive in-person swipes, by `event_time` | speed > 900 km/h, unless a note on the card explains it |
+| 1 | Impossible travel | `card_id` | consecutive in-person swipes, by `event_time` | speed > 900 km/h, unless a note on the card explains it (optional) |
 | 2 | Card testing | `card_id` | swipes under $2.00 in any 10-minute window | 5 or more |
 | 3 | Test then cash-out | `card_id` | 1–2 swipes under $2.00, then a $500+ electronics or gift-card purchase within ~15 minutes | the large purchase |
 | 4 | Merchant burst | `merchant_id` | distinct cards in a few minutes, compared with that merchant's normal rate | dozens of cards, many times normal (not venues during scheduled events) |
@@ -330,12 +335,14 @@ The same card is used in person at two places too far apart for the time between
 **Watch out for:**
 - **Online purchases.** Their `lat`/`lon` is the merchant's home address, not where the card was. Including them causes thousands of false alerts.
 - **Real travelers.** A swipe in one city and another 1,000+ km away several hours later is a normal flight. Only the speed tells them apart.
-- **Shared cards.** Some cards have a second user (a spouse, child or business partner) in another city. Their swipes fail the speed check but are legitimate. The only evidence is an earlier `cardholder_note` on that card. Skip the alert only if a note on the same `card_id` names the city of the remote swipe **and** its dates include the swipe's date.
+- **Shared cards (optional).** Some cards have a second user (a spouse, child or business partner) in another city. Their swipes fail the speed check but are legitimate. The only evidence is an earlier `cardholder_note` on that card. Skip the alert only if a note on the same `card_id` names the city of the remote swipe **and** its dates include the swipe's date. Handling this is optional: if you skip it, you alert on these cards too, which lowers your pattern 1 precision somewhat but costs nothing else.
 - **Late swipes.** When a late swipe arrives, put it in place by `event_time` and check it against both the swipe before it and the swipe after it.
 
 **State per card:** recent in-person swipes (`event_time`, `lat`, `lon`, `txn_id`) for a few simulated hours, plus any notes on the card that cover today.
 
 ### Cardholder notes and the LLM
+
+**This part is optional.** Without it, you lose some pattern 1 precision on shared cards and nothing else. Build patterns 1–4 first and add this only if you have time.
 
 Notes are free text, so use a language model to pull out the city and dates. Only pattern 1 needs this. A note that explains remote swipes is always posted before those swipes, and notes are never late, so if you process notes as they arrive you'll usually have the answer in time.
 
@@ -427,7 +434,7 @@ A compromised merchant terminal suddenly processes many **different** cards in a
 | # | Deliverable | When |
 |---|---|---|
 | 1 | **Graded-run alerts and submission** (automatic, from your stack) | alerts during the round; final submission within 60 seconds of the graded round's `EOS` |
-| 2 | **Canvas questions** (7 questions) | after the graded run, by the deadline announced in class |
+| 2 | **Canvas questions** (5 questions) | after the graded run, by the deadline announced in class |
 | 3 | **Code repository** | with your Canvas answers |
 
 ### 1. Graded-run submission
@@ -438,7 +445,7 @@ For the graded round, the grader confirms that your submission was received but 
 
 ### 2. Canvas questions
 
-Answer these in Canvas after your graded run, **before** you see your scores. Part B asks for numbers from your own logs, so during the graded run your stack must record, at least every 10 seconds of real time, running totals of swipes produced to Kafka and alerts written to `fraud-alerts`.
+Answer these in Canvas after your graded run, **before** you see your scores. If you work in a pair, each partner answers separately. Part B asks for numbers from your own logs, so during the graded run your stack must record, at least every 10 seconds of real time, running totals of swipes produced to Kafka and alerts written to `fraud-alerts`.
 
 Part C is graded partly on how closely your predictions match your actual scores. Your production numbers will not equal your practice numbers (see [How you are scored](#how-you-are-scored)), so base your predictions on the range you saw across practice rounds and say how you expect production to differ.
 

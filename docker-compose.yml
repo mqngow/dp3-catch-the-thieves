@@ -91,7 +91,7 @@ services:
       REDIS_PORT: "6379"
       GRADER_URL: http://8zbjmo41-data.pods.uvarc.io
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:?Set NVIDIA_API_KEY in your shell first (see README)}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}   # optional: only needed if you use the LLM for pattern 1
     networks:
       - stream_network_dp3
     depends_on:
