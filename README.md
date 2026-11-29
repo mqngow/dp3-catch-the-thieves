@@ -386,6 +386,8 @@ Pattern 2 also tracks tiny swipes per card, so consider sharing that history ins
 
 A compromised merchant terminal suddenly processes many **different** cards in a few minutes, far more than that merchant normally sees.
 
+This is the hardest pattern, so it has a lower bar: an F1 of **0.75** earns full credit (see [Grading](#grading)). A simple per-merchant baseline is enough to reach it.
+
 | Step | Field | Rule |
 |---|---|---|
 | Key by | `merchant_id` | **not** `card_id` |
@@ -464,7 +466,7 @@ The project is worth 100 points.
 
 | Item | Points | How It Is Measured |
 |---|---|---|
-| Detection accuracy | 50 | 12.5 per pattern (1–4): 12.5 × F1 ÷ 0.90, capped at 12.5. An F1 of 0.90 or higher earns full credit. See [How you are scored](#how-you-are-scored) for how F1 is computed. |
+| Detection accuracy | 50 | 12.5 per pattern (1–4), capped at 12.5. Patterns 1–3: 12.5 × F1 ÷ 0.90, so an F1 of 0.90 or higher earns full credit. Pattern 4: 12.5 × F1 ÷ 0.75, so an F1 of 0.75 or higher earns full credit. See [How you are scored](#how-you-are-scored) for how F1 is computed. |
 | Capture all events | 5 | your `events_received` equals `EOS.total_events` |
 | On-time final submission | 5 | your first `/submit` after `EOS` arrives within 60 seconds; late or missing earns 0 |
 
