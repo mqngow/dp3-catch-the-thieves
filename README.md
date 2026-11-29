@@ -36,6 +36,9 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 
 - A new round starts at **:00, :20 and :40** past every hour. Each round opens with a `BOS` message and ends with an `EOS` message.
 - The stream starts slow and speeds up over the 19 minutes, from about 40 messages a second at the start to about 480 at the end. Roughly half of all messages come in the last 5 minutes, so test that your pipeline can handle at least 500 a second.
+
+  ![Message rate during a round](images/message-rate.png)
+
 - Each swipe has an `event_time`. Use it as your clock, not the time on your computer.
 - Send each alert as soon as you find it. After `EOS`, you have **60 seconds** to send your final submission.
 - Your whole stack must run within **2 CPUs and 4 GiB of memory**.
