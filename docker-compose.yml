@@ -76,6 +76,8 @@ services:
       WS_HOST: ws://8zbjmo41-data.pods.uvarc.io
       WS_ENDPOINT: practice   # change to "production" for your one graded run
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
+    volumes:
+      - ./logs:/app/logs   # log files survive `docker compose down`
     networks:
       - dp3_network
     depends_on:

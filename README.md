@@ -7,6 +7,7 @@ The fraud rules themselves are simple. The hard part is the data: it comes in fa
 ## Contents
 
 - [DP3: Catch the Thieves :credit\_card:](#dp3-catch-the-thieves-credit_card)
+  - [Contents](#contents)
   - [Architecture](#architecture)
   - [Steps](#steps)
   - [Things to know up front](#things-to-know-up-front)
@@ -160,6 +161,8 @@ def stream(handle):
             ws.settimeout(60)                        # no message for 60 s: treat the connection as dead
             while True:
                 raw = ws.recv()
+                if not raw:                          # empty means the server closed the connection
+                    raise websocket.WebSocketConnectionClosedException("closed by server")
                 msg = json.loads(raw)
                 if msg["type"] == "HELLO":
                     print("HELLO", msg)              # not data; do not write it to Kafka
@@ -247,7 +250,7 @@ A stack that starts with `docker compose up` and contains at least:
 1. **Producer:** connects to the WebSocket and writes every message, losslessly, to a Kafka topic (for example `swipes`).
 2. **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic.
 3. **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand. **One consumer is enough if it keeps up; more is optional.**
-4. **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)).
+4. **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)). Write it to a file in a folder mounted from your laptop (the starter producer writes `logs/producer-<endpoint>-<timestamp>.log`). Container output from `docker compose logs` is deleted by `docker compose down`.
 
 You choose how to design your Python modules, topic partitioning, Redis data structures and topic TTLs. You will explain those choices in your Canvas answers.
 
@@ -280,9 +283,9 @@ These examples connect to a 3-broker cluster from your laptop (`127.0.0.1:19092,
 Your pipeline needs to handle at least **500 messages a second** (see [Things to know up front](#things-to-know-up-front)). If it can't, it falls behind at the end of the round, right when you need to finish and submit within 60 seconds. Every practice `/submit` reply includes `secs_after_eos`, so check how much margin you have before the graded run.
 
 **Common reasons pipelines fall behind:**
-- One Redis call per operation. Use pipelining to send several at once.
+- One Redis call per operation. Instead, send several at once.
 - Committing Kafka offsets after every message. Commit in batches.
-- Calling the LLM while processing swipes. Keep it separate.
+- Calling the LLM while processing swipes. Keep it as a separate call. This is a good place for `async`.
 
 **Memory.** Give Redpanda a memory limit (`--memory`) and Redis a `maxmemory` setting, so neither grows until Docker kills it. Check usage with `docker stats`.
 
@@ -338,7 +341,6 @@ The same card is used in person at two places too far apart for the time between
 - **Online purchases.** Their `lat`/`lon` is the merchant's home address, not where the card was. Including them causes thousands of false alerts.
 - **Real travelers.** A swipe in one city and another 1,000+ km away several hours later is a normal flight. Only the speed tells them apart.
 - **Shared cards (optional).** Some cards have a second user (a spouse, child or business partner) in another city. Their swipes fail the speed check but are legitimate. The only evidence is an earlier `cardholder_note` on that card. Skip the alert only if a note on the same `card_id` names the city of the remote swipe **and** its dates include the swipe's date. Handling this is optional: if you skip it, you alert on these cards too, which lowers your pattern 1 precision somewhat but costs nothing else.
-- **Late swipes.** When a late swipe arrives, put it in place by `event_time` and check it against both the swipe before it and the swipe after it.
 
 **State per card:** recent in-person swipes (`event_time`, `lat`, `lon`, `txn_id`) for a few simulated hours, plus any notes on the card that cover today.
 
@@ -449,6 +451,12 @@ For the graded round, the grader confirms that your submission was received but 
 
 Answer these in Canvas after your graded run, **before** you see your scores. If you work in a pair, each partner answers separately. Part B asks for numbers from your own logs, so during the graded run your stack must record, at least every 10 seconds of real time, running totals of swipes produced to Kafka and alerts written to `fraud-alerts`.
 
+**Save your logs before you run `docker compose down`.** `down` deletes the containers and their output. After your graded run, check that your log files in `logs/` are complete, and also save the container output:
+
+```
+docker compose logs > logs/production-run.log
+```
+
 Part C is graded partly on how closely your predictions match your actual scores. Your production numbers will not equal your practice numbers (see [How you are scored](#how-you-are-scored)), so base your predictions on the range you saw across practice rounds and say how you expect production to differ.
 
 **Part A: Your design**
@@ -469,6 +477,7 @@ Part C is graded partly on how closely your predictions match your actual scores
 
 - A private repository shared with `nmagee`, `elaineliu05`, and `tcusick8`.
 - `docker compose up` brings up the whole stack with no manual steps for the entire run.
+- Your logs from your **production run only** (your one graded run), committed in `logs/`. Delete your practice logs before you submit.
 - A `README.md` explaining how to run it and how to point it at a different WebSocket URL and grader URL (use environment variables).
 - Appropriate exception handling, logging, and function-driven code.
 - Your code must not contain hard-coded answers, `card_id`s, `merchant_id`s or values from practice rounds.
