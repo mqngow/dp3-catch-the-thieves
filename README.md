@@ -128,6 +128,8 @@ Both use the same message formats and schedule. Every practice round has the sam
 
 Reconnect right away, with the same URL and token. If you were in the middle of a round, you rejoin it where the stream is now (on production, it's still your same run, and `HELLO` says `"in_progress"`). Anything sent while you were disconnected is lost.
 
+This stream does not support cursors. Unlike Bluesky's Jetstream in the [reference producer](#reference-code), you can't ask it to resume from a timestamp or replay missed messages. Leave out the cursor logic when you adapt that code.
+
 | HTTP Code | Meaning | What To Do |
 |---|---|---|
 | 401 | bad or missing token | stop |
