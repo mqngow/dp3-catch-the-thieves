@@ -25,8 +25,8 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 
    [![](https://img.shields.io/badge/Copy%20this%20Repo-%E2%86%92-1f883d?style=for-the-badge&logo=github&labelColor=197935)](https://github.com/uvasds-systems/dp3-catch-the-thieves/generate)
 
-2. **Get your token.** See [Authentication](#authentication).
-3. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build).
+2. **Get your token and NVIDIA API key.** See [Authentication](#authentication).
+3. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build). Before you start, stop any other course stacks you have running (for example, run `docker compose down` in your `06_kafka` folder) to free up CPU and memory. `docker compose up` rebuilds your producer and consumer images each time, so code changes are always picked up.
 4. **Write the four detectors.** See [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14).
 5. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored. See [Submission](#submission).
 6. **Do your one graded run** against the production stream (change `WS_ENDPOINT` from `practice` to `production` in `docker-compose.yml`), no later than the round that starts at **11:40 pm Eastern on Wednesday, December 9**. You only get one.
@@ -80,19 +80,23 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 
 An authentication token has been generated for each student. Visit `http://8zbjmo41-data.pods.uvarc.io/token/<your-computing-id>` to retrieve yours.
 
-Save it as an environment variable on your laptop so you never have to paste it into code. Add this line to your shell profile (`~/.zshrc` on a Mac, `~/.bashrc` on Linux or Git Bash), then open a new terminal:
+You also need a free NVIDIA API key for the LLM (see [Cardholder notes and the LLM](#cardholder-notes-and-the-llm)).
+
+Save both as environment variables on your laptop so you never have to paste them into code. Add this line to your shell profile (`~/.zshrc` on a Mac, `~/.bashrc` on Linux or Git Bash), then open a new terminal:
 
 ```
 export WS_TOKEN=<your-token>
+export NVIDIA_API_KEY=<your-nvidia-key>
 ```
 
 On Windows (PowerShell), run this once, then open a new terminal:
 
 ```
 setx WS_TOKEN <your-token>
+setx NVIDIA_API_KEY <your-nvidia-key>
 ```
 
-`docker compose` reads `WS_TOKEN` from your shell and passes it into your containers. If it isn't set, `docker compose up` stops with an error telling you so.
+`docker compose` reads both from your shell and passes them into your containers. If either isn't set, `docker compose up` stops with an error telling you so.
 
 ### Stream / Endpoint Details
 
@@ -256,7 +260,7 @@ The course repo, [uvasds-systems/ds3022](https://github.com/uvasds-systems/ds302
 - [`07_redis/basics.py`](https://github.com/uvasds-systems/ds3022/blob/main/07_redis/basics.py): setting keys and expiry times (TTLs).
 - [`07_redis/geosearch.py`](https://github.com/uvasds-systems/ds3022/blob/main/07_redis/geosearch.py): Redis geo commands, including distance between points (useful for pattern 1).
 
-These examples connect to a 3-broker cluster from your laptop (`127.0.0.1:19092,127.0.0.1:29092,127.0.0.1:39092`). In this project there is one broker. From inside a container, connect to `redpanda-0:9092` for Kafka and `redis:6379` for Redis. From your laptop, use `127.0.0.1:19092` and `127.0.0.1:6379`.
+These examples connect to a 3-broker cluster from your laptop (`127.0.0.1:19092,127.0.0.1:29092,127.0.0.1:39092`). In this project there is one broker. From inside a container, connect to `redpanda-dp3:9092` for Kafka and `redis:6379` for Redis. From your laptop, use `127.0.0.1:19092` and `127.0.0.1:6379`.
 
 **If you use Claude Code or another coding assistant:** clone the course repo next to this one (`git clone https://github.com/uvasds-systems/ds3022.git`) and tell your assistant to read the files listed above before writing your producer and detectors. They show the libraries and patterns used in this course (quixstreams, redis-py, `websocket-client`), and your assistant will match them more closely if it reads them first.
 
@@ -335,7 +339,7 @@ Notes are free text, so use a language model to pull out the city and dates. Onl
 
 Use a free hosted model from NVIDIA:
 
-- **Get a key.** Sign in at [build.nvidia.com](https://build.nvidia.com), open any model's page, and generate a free API key. The API works like OpenAI's, with base URL `https://integrate.api.nvidia.com/v1`.
+- **Get a key.** Sign in at [build.nvidia.com](https://build.nvidia.com), open any model's page, and generate a free API key. Save it as `NVIDIA_API_KEY` (see [Authentication](#authentication)) and send it as `Authorization: Bearer <key>`. The API works like OpenAI's, with base URL `https://integrate.api.nvidia.com/v1`.
 - **Pick a model.** `meta/llama-3.3-70b-instruct` is the most reliable. `qwen/qwen3-next-80b-a3b-instruct` and `meta/llama-3.1-8b-instruct` (fastest) also work.
 - **Stay under the rate limit.** The free account allows **40 requests a minute**. There are about 90 notes per round, at most about 15 a minute, so one call per note is fine. **Never call the model once per swipe.**
 - **Ask for JSON**, such as `{"is_travel": true, "city": "Phoenix", "start": "2030-01-06", "end": "2030-01-10"}`. Include the note's `event_time` so the model can work out "today" or "Sunday". Check the reply, and retry or skip if it's malformed. Don't let one bad reply crash your consumer.
