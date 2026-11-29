@@ -4,7 +4,7 @@ import redis
 from quixstreams import Application
 
 
-KAFKA_BROKER = os.environ["KAFKA_BROKER"]  # set in docker-compose.yml, e.g. redpanda-dp3:9092
+KAFKA_BROKER = os.environ["KAFKA_BROKER"]  # set in docker-compose.yml, e.g. redpanda:9092
 
 
 def run():

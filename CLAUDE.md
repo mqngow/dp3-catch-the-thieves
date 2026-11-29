@@ -14,7 +14,7 @@ This repo is a student project ("DP3: Catch the Thieves"). The student is the de
 ## Project Preferences
 
 - **Language:** Python.
-- **Kafka:** the Redpanda container image (`docker.redpanda.com/redpandadata/redpanda`), with a single broker (`redpanda-dp3`) for this project.
+- **Kafka:** the Redpanda container image (`docker.redpanda.com/redpandadata/redpanda`), with a single broker (`redpanda`) for this project.
 - **State:** Redis (`redis` container), with bounded TTLs on keys.
 - **Python packages** (pip names):
   - `quixstreams`: Kafka producer and consumers
