@@ -186,7 +186,7 @@ def main():
     read_stream()
     writer_thread.join()  # wait until the writer has flushed EOS to Kafka
 
-    log(f"done: received={stats['received']} delivered={stats['delivered']} failed={stats['failed']}")
+    log(f"done: received={stats['received']} produced={stats['produced']} delivered={stats['delivered']} failed={stats['failed']}")
 
 
 if __name__ == "__main__":
