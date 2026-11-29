@@ -4,7 +4,7 @@ A server streams a full day of credit card swipes from a fictional city, sped up
 
 The fraud rules themselves are simple. The hard part is the data: it comes in fast (up to about 480 messages a second), some of it arrives late and out of order, some of it is sent twice, and you can't rewind the stream if you miss something.
 
-## Solution Architecture
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 ## Contents
 
 - [DP3: Catch the Thieves :credit\_card:](#dp3-catch-the-thieves-credit_card)
-  - [Solution Architecture](#solution-architecture)
+  - [Architecture](#architecture)
   - [Steps](#steps)
   - [Things to know up front](#things-to-know-up-front)
   - [Contents](#contents)
@@ -432,7 +432,7 @@ For the graded round, the grader confirms that your submission was received but 
 
 ### 2. Canvas questions
 
-Answer these in Canvas after your graded run, before you see your scores. Part B asks for numbers from your own logs, so during the graded run your stack must record, at least every 10 seconds of real time, running totals of swipes produced to Kafka and alerts written to `fraud-alerts`.
+Answer these in Canvas after your graded run, **before** you see your scores. Part B asks for numbers from your own logs, so during the graded run your stack must record, at least every 10 seconds of real time, running totals of swipes produced to Kafka and alerts written to `fraud-alerts`.
 
 Part C is graded partly on how closely your predictions match your actual scores. Your production numbers will not equal your practice numbers (see [How you are scored](#how-you-are-scored)), so base your predictions on the range you saw across practice rounds and say how you expect production to differ.
 
@@ -447,50 +447,46 @@ Part C is graded partly on how closely your predictions match your actual scores
 
 **Part C: Predictions**
 
-4. Predict your precision and recall for each of patterns 1–4 (eight numbers). For each value below 0.95, explain the specific mechanism you expect to cause it.
+4. Predict your **precision** and **recall** for each of patterns 1–4 (eight numbers). For each value below 0.95, explain the specific mechanism you expect to cause it.
 5. Which pattern do you expect to be your weakest? Describe one specific case or kind of swipe sequence your code would get wrong, and why.
-
-**Part D: Reasoning**
-
-6. Suppose your detector process crashed 15 minutes into the round and restarted 30 seconds later. Which alerts would be lost, duplicated, or still correct? Which state survives in Redis and which is lost, and how does your offset-commit strategy affect the result?
-7. Suppose a new message type, `reversal`, could cancel an earlier swipe and arrive up to six simulated hours after it. Reversed swipes must not count toward any pattern. What would change in your code, state and TTLs?
 
 ### 3. Code repository
 
-- `docker compose up` brings up the whole stack with no manual steps.
+- A private repository shared with `nmagee`, `elaineliu05`, and `tcusick8`.
+- `docker compose up` brings up the whole stack with no manual steps for the entire run.
 - A `README.md` explaining how to run it and how to point it at a different WebSocket URL and grader URL (use environment variables).
+- Appropriate exception handling, logging, and function-driven code.
 - Your code must not contain hard-coded answers, `card_id`s, `merchant_id`s or seeds from practice rounds.
 
 ### Grading
 
 The project is worth 100 points.
 
-**Graded run (50, scored automatically)**
+**Graded run (60, scored automatically)**
 
 | Item | Points | How It Is Measured |
 |---|---|---|
-| Detection accuracy | 40 | 10 per pattern (1–4): 10 × F1 ÷ 0.90, capped at 10. An F1 of 0.90 or higher earns full credit. |
-| Lossless capture | 5 | your `events_received` equals `EOS.total_events` |
+| Detection accuracy | 50 | 12.5 per pattern (1–4): 12.5 × F1 ÷ 0.90, capped at 12.5. An F1 of 0.90 or higher earns full credit. See [How you are scored](#how-you-are-scored) for how F1 is computed. |
+| Capture all events | 5 | your `events_received` equals `EOS.total_events` |
 | On-time final submission | 5 | your first `/submit` after `EOS` arrives within 60 seconds; late or missing earns 0 |
 
-**Code repository (25)**
+**Code repository (20)**
 
 | Item | Points |
 |---|---|
-| `docker compose up` starts the whole stack with no manual steps, within the 2 CPU / 4 GiB limit | 5 |
-| Producer, detector(s), alert sender/submitter and the running-totals log are separate components, and Kafka topics are used as described in [What to build](#what-to-build) | 5 |
-| State is kept in Redis with bounded TTLs; detectors use event time and handle late events | 5 |
-| `EOS` handling: pending state is flushed, and the submitter confirms all consumers have finished before it submits | 5 |
-| `README.md`, URLs set by environment variables, readable code, no hard-coded IDs, answers or seeds | 5 |
+| `docker compose up` starts the whole stack with no manual steps, within the 2 CPU / 4 GiB limit | 4 |
+| Producer, detector(s), alert sender/submitter and the running-totals log are separate components, and Kafka topics are used as described in [What to build](#what-to-build) | 4 |
+| State is kept in Redis with bounded TTLs; detectors use event time and handle late events | 4 |
+| `EOS` handling: pending state is flushed, and the submitter confirms all consumers have finished before it submits | 4 |
+| `README.md`, URLs set by environment variables, readable code, no hard-coded IDs or answers, etc. | 4 |
 
-**Canvas answers (25)**
+**Canvas answers (20)**
 
 | Item | Points |
 |---|---|
-| Part A (question 1): your design | 7 |
-| Part B (questions 2–3): your numbers, checked against the server's records of your run | 5 |
-| Part C (questions 4–5): 3 for the reasoning, 2 for how close your predictions are to your actual scores | 5 |
-| Part D (questions 6–7): 4 each | 8 |
+| Part A (question 1): your design | 8 |
+| Part B (questions 2–3): your numbers, checked against the server's records of your run | 6 |
+| Part C (questions 4–5): 4 for the reasoning, 2 for how close your predictions are to your actual scores | 6 |
 
 ---
 
@@ -500,7 +496,7 @@ Your stack sends two kinds of requests to the grader at `http://8zbjmo41-data.po
 
 | When | Request | What It Carries |
 |---|---|---|
-| during the round, as soon as you find fraud | `POST /alert` | one alert, or a JSON array of alerts |
+| during the round, as soon as you find fraud | `POST /alert` | per alert, or a JSON array of alerts |
 | within 60 seconds after `EOS` | `POST /submit` | one final message saying you're done |
 
 Both need these headers:
@@ -510,14 +506,14 @@ Authorization: Bearer <your token>
 Content-Type: application/json
 ```
 
-**Use one HTTP session and retry on failure.** A new connection can take 1–3 seconds to open; a reused one takes milliseconds. Create one `requests.Session()` when your sender starts and send everything through it. If a request fails or times out, retry it. Retrying is safe: an alert sent twice is only stored once.
+**Use one HTTP session and retry on failure.** A new connection can take 1–3 seconds to open; a reused one takes milliseconds. Create one `httpx.Client()` when your sender starts and send everything through it. If a request fails or times out, retry it. Retrying is safe: an alert sent twice is only stored once.
 
 ```python
 import os, time
-import requests
+import httpx
 
 GRADER = os.environ.get("GRADER_URL", "http://8zbjmo41-data.pods.uvarc.io")
-session = requests.Session()                         # one session for the whole run
+session = httpx.Client()                             # one session for the whole run
 session.headers["Authorization"] = f"Bearer {os.environ['WS_TOKEN']}"
 
 def post(path, body, tries=5):
@@ -527,7 +523,7 @@ def post(path, body, tries=5):
             r = session.post(GRADER + path, json=body, timeout=10)
             if r.status_code < 500:
                 return r                             # 200, or a 4xx to read and log
-        except requests.RequestException as e:
+        except httpx.HTTPError as e:
             print(path, "failed:", e)
         time.sleep(0.5 * (i + 1))
     raise RuntimeError(f"{path} failed after {tries} tries")
