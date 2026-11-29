@@ -4,6 +4,39 @@ A server streams a full day of credit card swipes from a fictional city, sped up
 
 The fraud rules themselves are simple. The hard part is the data: it comes in fast (up to about 480 messages a second), some of it arrives late and out of order, some of it is sent twice, and you can't rewind the stream if you miss something.
 
+## Contents
+
+- [DP3: Catch the Thieves :credit\_card:](#dp3-catch-the-thieves-credit_card)
+  - [Contents](#contents)
+  - [Architecture](#architecture)
+  - [Steps](#steps)
+  - [Things to know up front](#things-to-know-up-front)
+  - [The stream](#the-stream)
+    - [Working alone or in pairs](#working-alone-or-in-pairs)
+    - [Authentication](#authentication)
+    - [Stream / Endpoint Details](#stream--endpoint-details)
+      - [Message formats](#message-formats)
+  - [What to build](#what-to-build)
+    - [Reference code](#reference-code)
+  - [Keeping up with the stream](#keeping-up-with-the-stream)
+- [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14)
+  - [Summary of detection rules](#summary-of-detection-rules)
+  - [Rules that apply to every pattern](#rules-that-apply-to-every-pattern)
+  - [1. Fraud Type: Impossible travel](#1-fraud-type-impossible-travel)
+    - [Cardholder notes and the LLM](#cardholder-notes-and-the-llm)
+  - [2. Fraud Type: Card testing](#2-fraud-type-card-testing)
+  - [3. Fraud Type: Test then cash-out](#3-fraud-type-test-then-cash-out)
+  - [4. Fraud Type: Merchant burst](#4-fraud-type-merchant-burst)
+- [Deliverables](#deliverables)
+    - [1. Graded-run submission](#1-graded-run-submission)
+    - [2. Canvas questions](#2-canvas-questions)
+    - [3. Code repository](#3-code-repository)
+    - [Grading](#grading)
+- [Submission](#submission)
+    - [Sending alerts: `POST /alert`](#sending-alerts-post-alert)
+    - [Final submission: `POST /submit`](#final-submission-post-submit)
+    - [How you are scored](#how-you-are-scored)
+
 ## Architecture
 
 ```mermaid
@@ -42,39 +75,6 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 - Each swipe has an `event_time`. Use it as your clock, not the time on your computer.
 - Send each alert as soon as you find it. After `EOS`, you have **60 seconds** to send your final submission.
 - Your whole stack must run within **2 CPUs and 4 GiB of memory**.
-
-## Contents
-
-- [DP3: Catch the Thieves :credit\_card:](#dp3-catch-the-thieves-credit_card)
-  - [Architecture](#architecture)
-  - [Steps](#steps)
-  - [Things to know up front](#things-to-know-up-front)
-  - [Contents](#contents)
-  - [The stream](#the-stream)
-    - [Working alone or in pairs](#working-alone-or-in-pairs)
-    - [Authentication](#authentication)
-    - [Stream / Endpoint Details](#stream--endpoint-details)
-      - [Message formats](#message-formats)
-  - [What to build](#what-to-build)
-    - [Reference code](#reference-code)
-  - [Keeping up with the stream](#keeping-up-with-the-stream)
-- [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14)
-  - [Summary of detection rules](#summary-of-detection-rules)
-  - [Rules that apply to every pattern](#rules-that-apply-to-every-pattern)
-  - [1. Fraud Type: Impossible travel](#1-fraud-type-impossible-travel)
-    - [Cardholder notes and the LLM](#cardholder-notes-and-the-llm)
-  - [2. Fraud Type: Card testing](#2-fraud-type-card-testing)
-  - [3. Fraud Type: Test then cash-out](#3-fraud-type-test-then-cash-out)
-  - [4. Fraud Type: Merchant burst](#4-fraud-type-merchant-burst)
-- [Deliverables](#deliverables)
-    - [1. Graded-run submission](#1-graded-run-submission)
-    - [2. Canvas questions](#2-canvas-questions)
-    - [3. Code repository](#3-code-repository)
-    - [Grading](#grading)
-- [Submission](#submission)
-    - [Sending alerts: `POST /alert`](#sending-alerts-post-alert)
-    - [Final submission: `POST /submit`](#final-submission-post-submit)
-    - [How you are scored](#how-you-are-scored)
 
 ---
 
