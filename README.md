@@ -59,7 +59,7 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
    [![](https://img.shields.io/badge/Copy%20this%20Repo-%E2%86%92-1f883d?style=for-the-badge&logo=github&labelColor=197935)](https://github.com/new?template_name=dp3-catch-the-thieves&template_owner=uvasds-systems&visibility=private&name=dp3-catch-the-thieves)
 
 2. **Decide whether to work alone or with a partner, then get your token** (and an NVIDIA API key if you use the optional LLM). See [Working alone or in pairs](#working-alone-or-in-pairs) and [Authentication](#authentication).
-3. **Build the stack:** a producer, one or more detectors, and an alert sender. See [What to build](#what-to-build). Before you start, stop any other course stacks you have running (for example, run `docker compose down` in your `06_kafka` folder) to free up CPU and memory. `docker compose up` rebuilds your producer and consumer images each time, so code changes are always picked up.
+3. **Build the stack:** one or more detectors and an alert sender. A working producer is provided in `producer/`, and you may modify it. See [What to build](#what-to-build). Before you start, stop any other course stacks you have running (for example, run `docker compose down` in your `06_kafka` folder) to free up CPU and memory. `docker compose up` rebuilds your producer and consumer images each time, so code changes are always picked up.
 4. **Write the four detectors.** See [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14).
 5. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored. See [Submission](#submission).
 6. **Do your one graded run** against the production stream (change `WS_ENDPOINT` from `practice` to `production` in `docker-compose.yml`), no later than the round that starts at **11:40 pm Eastern on Wednesday, December 9**. You only get one.
@@ -136,7 +136,7 @@ Both use the same message formats and schedule. Every practice round has the sam
 
 Reconnect right away, with the same URL and token. If you were in the middle of a round, you rejoin it where the stream is now (on production, it's still your same run, and `HELLO` says `"in_progress"`). Anything sent while you were disconnected is lost.
 
-This stream does not support cursors. Unlike Bluesky's Jetstream in the [reference producer](#reference-code), you can't ask it to resume from a timestamp or replay missed messages. Leave out the cursor logic when you adapt that code.
+This stream does not support cursors. Unlike Bluesky's Jetstream in the [reference producer](#reference-code), you can't ask it to resume from a timestamp or replay missed messages. The provided producer reconnects immediately and has no cursor logic.
 
 | HTTP Code | Meaning | What To Do |
 |---|---|---|
@@ -144,41 +144,6 @@ This stream does not support cursors. Unlike Bluesky's Jetstream in the [referen
 | 403 | production run already used, or production closed | stop |
 | 409 | another connection with your token is still open (common right after a drop) | retry |
 | 503 | server not ready | retry |
-
-A minimal producer loop using `websocket-client`:
-
-```python
-import json, os, time
-import websocket   # pip install websocket-client
-
-URL = f"{os.environ['WS_HOST']}/{os.environ['WS_ENDPOINT']}?token={os.environ['WS_TOKEN']}"
-
-def stream(handle):
-    """Call handle(raw, msg) for every message from BOS through EOS, reconnecting on drops."""
-    while True:
-        try:
-            ws = websocket.create_connection(URL)
-            ws.settimeout(60)                        # no message for 60 s: treat the connection as dead
-            while True:
-                raw = ws.recv()
-                if not raw:                          # empty means the server closed the connection
-                    raise websocket.WebSocketConnectionClosedException("closed by server")
-                msg = json.loads(raw)
-                if msg["type"] == "HELLO":
-                    print("HELLO", msg)              # not data; do not write it to Kafka
-                    continue
-                handle(raw, msg)                     # e.g. producer.produce("swipes", value=raw)
-                if msg["type"] == "EOS":
-                    ws.close()
-                    return
-        except websocket.WebSocketBadStatusException as e:
-            if e.status_code in (401, 403):
-                raise                                # bad token, run used, or production closed
-            print("refused", e.status_code, "- retrying")   # 409 or 503
-        except (OSError, websocket.WebSocketException) as e:
-            print("connection lost:", e, "- reconnecting")
-        time.sleep(1)
-```
 
 The fields you will see most:
 
@@ -247,18 +212,25 @@ On `/production`, `HELLO` also has `production_run`: `"unused"` (your one run st
 
 A stack that starts with `docker compose up` and contains at least:
 
-1. **Producer:** connects to the WebSocket and writes every message, losslessly, to a Kafka topic (for example `swipes`).
-2. **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic.
-3. **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand. **One consumer is enough if it keeps up; more is optional.**
-4. **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)). Write it to a file in a folder mounted from your laptop (the starter producer writes `logs/producer-<endpoint>-<timestamp>.log`). Container output from `docker compose logs` is deleted by `docker compose down`.
+- [x] **Producer (provided):** `producer/main.py` connects to the WebSocket and writes every message, losslessly, to Kafka. It works as is, and you may modify it. What it gives your consumers:
+  - Topic `swipes`, 1 partition, 2-hour retention.
+  - Key: `card_id` (`BOS` and `EOS` have no key). Value: the message's original JSON.
+  - `BOS` and `EOS` are passed through. `HELLO` is dropped.
+  - `EOS` has one added field, `events_received`: the number of data messages (swipes and notes) the producer received from the WebSocket. Your submitter can send this value in `/submit`.
+  - No Kafka timestamp is set from `event_time` (it's in 2030, and Redpanda rejects future timestamps). Read `event_time` from the message value.
 
-You choose how to design your Python modules, topic partitioning, Redis data structures and topic TTLs. You will explain those choices in your Canvas answers.
+  You may change the partition count, partition key and topic retention. Explain your choices in your Canvas answers.
+- [ ] **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic.
+- [ ] **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand. **One consumer is enough if it keeps up; more is optional.**
+- [ ] **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)). Write it to a file in a folder mounted from your laptop. The provided producer already logs its received, produced and delivered counts every 10 seconds to `logs/producer-<endpoint>-<timestamp>.log`. You need to add a running count of alerts written to `fraud-alerts`. Container output from `docker compose logs` is deleted by `docker compose down`.
+
+You choose how to design your Python modules, topic partitioning, Redis data structures and topic TTLs, including any changes to the provided producer. You will explain those choices in your Canvas answers.
 
 ### Reference code
 
 The course repo, [uvasds-systems/ds3022](https://github.com/uvasds-systems/ds3022), has working examples of each piece of this stack. Start from these instead of from scratch.
 
-**Producer**
+**Producer** (the provided producer is built from these; read them before you modify it)
 - [`06_kafka/bluesky/bluesky-producer.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/bluesky/bluesky-producer.py): reads a WebSocket and publishes to Kafka with quixstreams, and reconnects with backoff when the connection drops. The Kafka publishing is commented out; the notes at the top of the file explain how to turn it on.
 - [`06_kafka/throughput/backpressure-threaded.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/throughput/backpressure-threaded.py): buffers incoming messages so slow processing doesn't hold up reading from the socket.
 - [`06_kafka/throughput/`](https://github.com/uvasds-systems/ds3022/tree/main/06_kafka/throughput): files `1-` through `5-` each show a common mistake that makes a producer fall behind.
@@ -266,7 +238,7 @@ The course repo, [uvasds-systems/ds3022](https://github.com/uvasds-systems/ds302
 **Detectors**
 - [`06_kafka/bluesky/bluesky-consumer.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/bluesky/bluesky-consumer.py): a quixstreams consumer that keeps counts in Redis.
 - [`06_kafka/partitions/consume.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/partitions/consume.py): several consumers splitting a topic's partitions in one consumer group.
-- [`06_kafka/windowing/synthetic_sliding_windows.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/windowing/synthetic_sliding_windows.py): sliding windows on event time, with a grace period for late events (useful for pattern 2).
+- [`06_kafka/windowing/synthetic_sliding_windows.py`](https://github.com/uvasds-systems/ds3022/blob/main/06_kafka/windowing/synthetic_sliding_windows.py): sliding windows on event time, with a grace period for late events (useful for pattern 2). To window on `event_time`, pass a `timestamp_extractor` to `app.topic(...)` that reads `event_time` from the message value.
 
 **Redis**
 - [`07_redis/basics.py`](https://github.com/uvasds-systems/ds3022/blob/main/07_redis/basics.py): setting keys and expiry times (TTLs).
@@ -274,7 +246,7 @@ The course repo, [uvasds-systems/ds3022](https://github.com/uvasds-systems/ds302
 
 These examples connect to a 3-broker cluster from your laptop (`127.0.0.1:19092,127.0.0.1:29092,127.0.0.1:39092`). In this project there is one broker. From inside a container, connect to `redpanda:9092` for Kafka and `redis:6379` for Redis. From your laptop, use `127.0.0.1:19092` and `127.0.0.1:6379`.
 
-**If you use Claude Code or another coding assistant:** clone the course repo next to this one (`git clone https://github.com/uvasds-systems/ds3022.git`) and tell your assistant to read the files listed above before writing your producer and detectors. They show the libraries and patterns used in this course (quixstreams, redis-py, `websocket-client`), and your assistant will match them more closely if it reads them first.
+**If you use Claude Code or another coding assistant:** clone the course repo next to this one (`git clone https://github.com/uvasds-systems/ds3022.git`) and tell your assistant to read the files listed above before writing your detectors or changing the producer. They show the libraries and patterns used in this course (quixstreams, redis-py, `websocket-client`), and your assistant will match them more closely if it reads them first.
 
 **Limit Docker Desktop to 2 CPUs and 4 GB of memory.** Go to Settings → Resources and set the CPU limit to 2 and the memory limit to 4 GB. Build and test with those limits in place. Your whole stack has to run inside them.
 
@@ -594,7 +566,7 @@ After `EOS`, wait for your detectors to finish, send any remaining alerts to `/a
 {"student_id": "abc1de", "round_id": "20261204T142000Z", "events_received": 201080}
 ```
 
-- `events_received` is the number of data messages (swipes and notes, duplicates included) your producer got from the WebSocket and wrote to Kafka. It should equal `EOS.total_events`. If it doesn't, you lost data.
+- `events_received` is the number of data messages (swipes and notes, duplicates included) your producer got from the WebSocket and wrote to Kafka. The provided producer adds it to the `EOS` message as `events_received`. It should equal `EOS.total_events`. If it doesn't, you lost data.
 - Don't put alerts in this message.
 - **Send it within 60 seconds of `EOS`.** For your graded run, that's worth 5 points. Being late doesn't change your accuracy score.
 - **Production allows only one `/submit`.** Later ones get HTTP 409, so send all your alerts first. (If a retry of your `/submit` gets a 409, your earlier attempt went through.) Practice allows as many as you like.
