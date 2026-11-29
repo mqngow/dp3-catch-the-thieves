@@ -7,7 +7,6 @@ The fraud rules themselves are simple. The hard part is the data: it comes in fa
 ## Contents
 
 - [DP3: Catch the Thieves :credit\_card:](#dp3-catch-the-thieves-credit_card)
-  - [Contents](#contents)
   - [Architecture](#architecture)
   - [Steps](#steps)
   - [Things to know up front](#things-to-know-up-front)
@@ -472,7 +471,7 @@ Part C is graded partly on how closely your predictions match your actual scores
 - `docker compose up` brings up the whole stack with no manual steps for the entire run.
 - A `README.md` explaining how to run it and how to point it at a different WebSocket URL and grader URL (use environment variables).
 - Appropriate exception handling, logging, and function-driven code.
-- Your code must not contain hard-coded answers, `card_id`s, `merchant_id`s or seeds from practice rounds.
+- Your code must not contain hard-coded answers, `card_id`s, `merchant_id`s or values from practice rounds.
 
 ### Grading
 
