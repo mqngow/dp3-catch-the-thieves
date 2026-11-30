@@ -444,13 +444,16 @@ Part C is graded partly on how closely your predictions match your actual scores
 
 **Part B: Your graded run (from your logs)**
 
-2. What was `EOS.total_events`, and what was your `events_received` (data messages received from the WebSocket, duplicates included)? If they differ, where was data lost (WebSocket, producer, Kafka or consumer), and how do you know?
-3. How many alerts did you submit for each pattern you implemented?
+2. *(Multiple choice, 0 points.)* How many patterns did your graded run detect?
+   - 2 (patterns 1 and 2)
+   - 4 (patterns 1–4)
+3. What was `EOS.total_events`, and what was your `events_received` (data messages received from the WebSocket, duplicates included)? If they differ, where was data lost (WebSocket, producer, Kafka or consumer), and how do you know?
+4. How many alerts did you submit for each pattern you implemented?
 
 **Part C: Predictions**
 
-4. Predict your **precision** and **recall** for each pattern you implemented (four numbers for patterns 1 and 2, eight if you did all four). For each value below 0.95, explain the specific mechanism you expect to cause it.
-5. Which pattern do you expect to be your weakest? Describe one specific case or kind of swipe sequence your code would get wrong, and why.
+5. Predict your **precision** and **recall** for each pattern you implemented (four numbers for patterns 1 and 2, eight if you did all four). For each value below 0.95, explain the specific mechanism you expect to cause it.
+6. Which of the patterns you implemented do you expect to be your weakest? Describe one specific case or kind of swipe sequence your code would get wrong, and why.
 
 ### 3. Code repository
 
@@ -489,8 +492,8 @@ The project is worth 100 points.
 | Item | Points |
 |---|---|
 | Part A (question 1): your design | 8 |
-| Part B (questions 2–3): your numbers, checked against the server's records of your run | 6 |
-| Part C (questions 4–5): 4 for the reasoning, 2 for how close your predictions are to your actual scores | 6 |
+| Part B (questions 2–4): your numbers, checked against the server's records of your run (question 2 is 0 points) | 6 |
+| Part C (questions 5–6): 4 for the reasoning, 2 for how close your predictions are to your actual scores | 6 |
 
 ---
 
