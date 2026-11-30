@@ -218,7 +218,7 @@ A stack that starts with `docker compose up` and contains at least:
   - Key: `card_id` (`BOS` and `EOS` have no key). Value: the message's original JSON.
   - `BOS` and `EOS` are passed through. `HELLO` is dropped.
   - `EOS` has one added field, `events_received`: the number of data messages (swipes and notes) the producer received from the WebSocket. Your submitter can send this value in `/submit`.
-  - No Kafka timestamp is set from `event_time` (it's in 2030, and Redpanda rejects future timestamps). Read `event_time` from the message value.
+  - No Kafka timestamp is set from `event_time` (the simulated date is in a future year, different each round, and Redpanda rejects future timestamps). Read `event_time` from the message value.
 
   You may change the partition count, partition key and topic retention. Explain your choices in your Canvas answers.
 - [ ] **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic. **One detector consumer is enough if it keeps up; more is optional.**
@@ -641,12 +641,14 @@ A reply mid-round looks like this (two patterns shown):
     "patterns": {
       "card_testing": {
         "alerts": 6, "false_positives": 1,
-        "cases": 5, "cases_total": 107, "cases_found": 4, "cases_found_late": 0,
+        "cases_released": 7, "cases_due": 5, "cases_total": 107,
+        "cases_found": 4, "cases_found_late": 0,
         "precision": 0.833, "recall": 0.8, "f1": 0.816
       },
       "impossible_travel": {
         "alerts": 0, "false_positives": 0,
-        "cases": 1, "cases_total": 107, "cases_found": 0, "cases_found_late": 0,
+        "cases_released": 1, "cases_due": 1, "cases_total": 107,
+        "cases_found": 0, "cases_found_late": 0,
         "precision": null, "recall": 0.0, "f1": 0.0
       }
     }
@@ -654,9 +656,14 @@ A reply mid-round looks like this (two patterns shown):
 }
 ```
 
-- `cases` is the number of cases you **should have caught by now**: cases whose on-time window (see [How you are scored](#how-you-are-scored)) has already closed. `recall` is `cases_found ÷ cases`, so it isn't low early in the round just because most fraud hasn't happened yet. `cases_total` is every case planted in the round. In the `/submit` reply, `cases` is the total.
+- Three case counts, per pattern:
+  - `cases_released`: cases whose swipes have all been sent, so your detector could have found them.
+  - `cases_due`: cases you **should have caught by now**, because their on-time window (see [How you are scored](#how-you-are-scored)) has closed. Cases you caught early are included too. This is the denominator for `recall` (`cases_found ÷ cases_due`), so recall isn't low early in the round just because recent cases are still within their window.
+  - `cases_total`: every case planted in the round.
+
+  `cases_released − cases_due` is roughly how many released cases you can still catch on time.
 - `precision` is `null` until you send an alert for that pattern, and `recall` is `null` until a case is due. Handle `null` if your code reads these.
-- After `EOS`, the numbers match what `/submit` returns.
+- After `EOS`, `status` changes from `"streaming"` to `"ended"`, `secs_after_eos` replaces `secs_elapsed`, and all three case counts equal the total. The numbers then match what `/submit` returns, where the total is called `cases`.
 - It gives counts only. It never tells you which cases you missed or which alerts were wrong; use the per-pattern numbers to decide which detector to look at.
 - **Practice only.** Production rounds return 403 and are scored after the deadline.
 - **One request per 10 seconds per token.** Check it now and then (for example, every minute or two); don't poll it in a loop.

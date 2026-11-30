@@ -114,7 +114,7 @@ def write_to_kafka():
             key=msg.get("card_id"),  # swipes and notes keyed by card; BOS/EOS have no key
             value=raw if msg["type"] != "EOS" else json.dumps(msg),
             on_delivery=on_delivery,
-            # No Kafka timestamp: event_time is in 2030 and Redpanda rejects future timestamps.
+            # No Kafka timestamp: event_time is in a future year and Redpanda rejects future timestamps.
             # Consumers read event_time from the message value instead.
         )
         stats["produced"] += 1
