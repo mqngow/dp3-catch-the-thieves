@@ -428,7 +428,7 @@ A compromised merchant terminal suddenly processes many **different** cards in a
 | # | Deliverable | When |
 |---|---|---|
 | 1 | **Graded-run alerts and submission** (automatic, from your stack) | alerts during the round; final submission within 60 seconds of the graded round's `EOS` |
-| 2 | **Canvas questions** (5 questions) | after the graded run, by the deadline announced in class |
+| 2 | **Canvas questions** (8 questions, 2 of them ungraded) | after the graded run, by the deadline announced in class |
 | 3 | **Code repository** | with your Canvas answers |
 
 ### 1. Graded-run submission
@@ -449,22 +449,27 @@ docker compose logs > logs/production-run.log
 
 Part C is graded partly on how closely your predictions match your actual scores. Your production numbers will not equal your practice numbers (see [How you are scored](#how-you-are-scored)), so base your predictions on the range you saw across practice rounds and say how you expect production to differ.
 
+**About your submission**
+
+1. *(Multiple choice, 0 points.)* Did you work alone or with a partner?
+2. What is the URL of your code repository?
+
 **Part A: Your design**
 
-1. In one answer, give a couple of sentences on each of the following: your Kafka topics; their partition counts and partition keys; the Redis TTLs you chose and why each is long enough but no longer; what your pipeline does when `EOS` arrives (including how your submitter knows the detectors have finished); and how you handle late events (how long, in simulated time, you wait before deciding, and what happens to a swipe that arrives after that).
+3. In one answer, give a couple of sentences on each of the following: your Kafka topics; their partition counts and partition keys; the Redis TTLs you chose and why each is long enough but no longer; what your pipeline does when `EOS` arrives (including how your submitter knows the detectors have finished); and how you handle late events (how long, in simulated time, you wait before deciding, and what happens to a swipe that arrives after that).
 
 **Part B: Your graded run (from your logs)**
 
-2. *(Multiple choice, 0 points.)* How many patterns did your graded run detect?
+4. *(Multiple choice, 0 points.)* How many patterns did your graded run detect?
    - 2 (patterns 1 and 2)
    - 4 (patterns 1–4)
-3. What was `EOS.total_events`, and what was your `events_received` (data messages received from the WebSocket, duplicates included)? If they differ, where was data lost (WebSocket, producer, Kafka or consumer), and how do you know?
-4. How many alerts did you submit for each pattern you implemented?
+5. What was `EOS.total_events`, and what was your `events_received` (data messages received from the WebSocket, duplicates included)? If they differ, where was data lost (WebSocket, producer, Kafka or consumer), and how do you know?
+6. How many alerts did you submit for each pattern you implemented?
 
 **Part C: Predictions**
 
-5. Predict your **precision** and **recall** for each pattern you implemented (four numbers for patterns 1 and 2, eight if you did all four). For each value below 0.95, explain the specific mechanism you expect to cause it.
-6. Which of the patterns you implemented do you expect to be your weakest? Describe one specific case or kind of swipe sequence your code would get wrong, and why.
+7. Predict your **precision** and **recall** for each pattern you implemented (four numbers for patterns 1 and 2, eight if you did all four). For each value below 0.95, explain the specific mechanism you expect to cause it.
+8. Which of the patterns you implemented do you expect to be your weakest? Describe one specific case or kind of swipe sequence your code would get wrong, and why.
 
 ### 3. Code repository
 
@@ -500,11 +505,19 @@ The project is worth 100 points.
 
 **Canvas answers (20)**
 
-| Item | Points |
+| Question | Points |
 |---|---|
-| Part A (question 1): your design | 8 |
-| Part B (questions 2–4): your numbers, checked against the server's records of your run (question 2 is 0 points) | 6 |
-| Part C (questions 5–6): 4 for the reasoning, 2 for how close your predictions are to your actual scores | 6 |
+| 1. Alone or with a partner | 0 |
+| 3. Your design (Part A) | 8 |
+| 4. How many patterns your graded run detected | 0 |
+| 5. `EOS.total_events` and `events_received` (Part B) | 3 |
+| 6. Alerts submitted per pattern (Part B) | 3 |
+| 7. Precision and recall predictions (Part C) | 3 |
+| 8. Your weakest pattern (Part C) | 3 |
+
+Part B answers are checked against the server's records of your run. Question 7 is graded partly on how close your predictions are to your actual scores.
+
+**In Canvas, question 2 (your repository URL) carries the other 80 points:** your graded run (60) and code repository (20), scored as described above.
 
 ---
 
