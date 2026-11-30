@@ -126,6 +126,17 @@ setx NVIDIA_API_KEY <your-nvidia-key>
 
 Both use the same message formats and schedule. Every practice round has the same number of fraud cases, decoys, late events and notes. Production rounds vary these by up to about 10%, so don't tune your code to the practice counts.
 
+**Between practice rounds**
+
+The producer exits after `EOS`, but Redis and Kafka keep the last round's data: Redis keeps its keys, and the `swipes` topic still holds old rounds. Start each round with a clean stack:
+
+```
+docker compose down -v
+docker compose up
+```
+
+`-v` deletes the Kafka and Redis data. Your log files in `logs/` are kept.
+
 **Your one production run**
 
 - Connect before a production round starts. Your run begins when you receive that round's `BOS`. Connecting and disconnecting before `BOS` doesn't use up your run.
@@ -214,7 +225,7 @@ On `/production`, `HELLO` also has `production_run`: `"unused"` (your one run st
 A stack that starts with `docker compose up` and contains at least:
 
 - [x] **Producer (provided):** `producer/main.py` connects to the WebSocket and writes every message, losslessly, to Kafka. It works as is, and you may modify it. What it gives your consumers:
-  - Topic `swipes`, 1 partition, 2-hour retention.
+  - Topic `swipes`, 1 partition, 1-hour retention.
   - Key: `card_id` (`BOS` and `EOS` have no key). Value: the message's original JSON.
   - `BOS` and `EOS` are passed through. `HELLO` is dropped.
   - `EOS` has one added field, `events_received`: the number of data messages (swipes and notes) the producer received from the WebSocket. Your submitter can send this value in `/submit`.
@@ -223,7 +234,7 @@ A stack that starts with `docker compose up` and contains at least:
   You may change the partition count, partition key and topic retention. Explain your choices in your Canvas answers.
 - [ ] **Detector(s):** A consumer of `swipes`, keep state in Redis, and write alerts to a `fraud-alerts` topic. **One detector consumer is enough if it keeps up; more is optional.**
 - [ ] **Alert sender and submitter:** sends each alert from `fraud-alerts` to the grader **as soon as it is raised**, during the round. When `EOS` arrives, it waits for your consumers to finish, sends any remaining alerts, and then POSTs a final "done" message (see [Submission](#submission)). This must run automatically. You may not assemble the answer by hand.
-- [ ] **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)). Write it to a file in a folder mounted from your laptop. The provided producer already logs its received, produced and delivered counts every 10 seconds to `logs/producer-<endpoint>-<timestamp>.log`. You need to add a running count of alerts written to `fraud-alerts`. Container output from `docker compose logs` is deleted by `docker compose down`.
+- [ ] **Metrics log:** records running message counts throughout the run. Your Canvas answers depend on it (see [Canvas questions](#2-canvas-questions)). Write it to a file in a folder mounted from your laptop. The provided producer already logs its received, produced and delivered counts every 10 seconds to `logs/producer-<endpoint>-<timestamp>.log`. You need to add a running count of alerts written to `fraud-alerts`. The `consumer` service mounts the same `logs/` folder, so write your alert counts to a file in `logs/` from your consumer code. Container output from `docker compose logs` is deleted by `docker compose down`.
 
 The detector(s) and the alert sender may run in one script and one container (the provided `consumer` service) or in separate ones. Either way, keep them as separate functions or modules, and pass alerts through the `fraud-alerts` topic, not in memory.
 

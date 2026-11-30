@@ -29,9 +29,9 @@ URL = f"{os.environ['WS_HOST']}/{os.environ['WS_ENDPOINT']}?token={os.environ['W
 
 TOPIC_NAME = "swipes"
 NUM_PARTITIONS = 1                       # one partition is enough if a single consumer keeps up
-TOPIC_RETENTION_MS = 2 * 60 * 60 * 1000  # 2 hours: longer than a round, short enough to stay small
+TOPIC_RETENTION_MS = 1 * 60 * 60 * 1000  # 1 hour: longer than a round, short enough to stay small
 WAIT_TIMEOUT = 120    # seconds of silence allowed before BOS (rounds can be up to 20 minutes away)
-ROUND_TIMEOUT = 10    # seconds of silence allowed during a round (the stream sends 40+ msgs/sec)
+ROUND_TIMEOUT = 20    # seconds of silence allowed during a round (the stream sends 40+ msgs/sec)
 REPORT_EVERY = 10     # seconds between metrics log lines
 
 inbox = queue.Queue()  # unbounded on purpose: never drop a message
