@@ -35,6 +35,7 @@ The fraud rules themselves are simple. The hard part is the data: it comes in fa
 - [Submission](#submission)
     - [Sending alerts: `POST /alert`](#sending-alerts-post-alert)
     - [Final submission: `POST /submit`](#final-submission-post-submit)
+    - [Checking your progress: `GET /status`](#checking-your-progress-get-status)
     - [How you are scored](#how-you-are-scored)
 
 ## Architecture
@@ -61,7 +62,7 @@ Everything runs in Docker and starts with `docker compose up`. Details are in [W
 2. **Decide whether to work alone or with a partner, then get your token** (and an NVIDIA API key if you use the optional LLM). See [Working alone or in pairs](#working-alone-or-in-pairs) and [Authentication](#authentication).
 3. **Build the stack:** one or more detectors and an alert sender. A working producer is provided in `producer/`, and you may modify it. See [What to build](#what-to-build). Before you start, stop any other course stacks you have running (for example, run `docker compose down` in your `06_kafka` folder) to free up CPU and memory. `docker compose up` rebuilds your producer and consumer images each time, so code changes are always picked up.
 4. **Write the four detectors.** See [Detecting fraud patterns 1–4](#detecting-fraud-patterns-14).
-5. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored. See [Submission](#submission).
+5. **Practice.** Run your stack against the practice stream as many times as you like. Each practice round tells you how you scored, and `GET /status` shows your score so far during the round. See [Submission](#submission).
 6. **Do your one graded run** against the production stream (change `WS_ENDPOINT` from `practice` to `production` in `docker-compose.yml`), no later than the round that starts at **11:40 pm Eastern on Wednesday, December 9**. You only get one.
 7. **Answer the Canvas questions and turn in your code.** See [Deliverables](#deliverables).
 
@@ -498,6 +499,7 @@ Your stack sends two kinds of requests to the grader at `http://8zbjmo41-data.po
 |---|---|---|
 | during the round, as soon as you find fraud | `POST /alert` | per alert, or a JSON array of alerts |
 | within 60 seconds after `EOS` | `POST /submit` | one final message saying you're done |
+| any time during or after a practice round (optional) | `GET /status` | nothing; the reply is your score so far |
 
 Both need these headers:
 
@@ -614,6 +616,57 @@ For a practice round, the reply includes your score:
 | 401 | missing or unknown token |
 | 404 | unknown `round_id` |
 | 409 | `EOS` hasn't been sent yet for that round, or your production run already has a submission |
+
+### Checking your progress: `GET /status`
+
+During a practice round, `GET /status` shows how your alerts are scoring so far, so you don't have to wait for `EOS` to find a problem. It needs only the `Authorization` header.
+
+```python
+r = session.get(GRADER + "/status", timeout=10)      # the current practice round
+r = session.get(GRADER + "/status", params={"round_id": "20261204T142000Z"}, timeout=10)   # one of the last 12
+```
+
+A reply mid-round looks like this (two patterns shown):
+
+```json
+{
+  "round_id": "20261204T142000Z",
+  "student_id": "abc1de",
+  "status": "streaming",
+  "stream_time": "2030-03-17T06:47:50.967Z",
+  "secs_elapsed": 286,
+  "alerts_received": 14,
+  "score": {
+    "score": 0.41,
+    "patterns": {
+      "card_testing": {
+        "alerts": 6, "false_positives": 1,
+        "cases": 5, "cases_total": 107, "cases_found": 4, "cases_found_late": 0,
+        "precision": 0.833, "recall": 0.8, "f1": 0.816
+      },
+      "impossible_travel": {
+        "alerts": 0, "false_positives": 0,
+        "cases": 1, "cases_total": 107, "cases_found": 0, "cases_found_late": 0,
+        "precision": null, "recall": 0.0, "f1": 0.0
+      }
+    }
+  }
+}
+```
+
+- `cases` is the number of cases you **should have caught by now**: cases whose on-time window (see [How you are scored](#how-you-are-scored)) has already closed. `recall` is `cases_found ÷ cases`, so it isn't low early in the round just because most fraud hasn't happened yet. `cases_total` is every case planted in the round. In the `/submit` reply, `cases` is the total.
+- `precision` is `null` until you send an alert for that pattern, and `recall` is `null` until a case is due. Handle `null` if your code reads these.
+- After `EOS`, the numbers match what `/submit` returns.
+- It gives counts only. It never tells you which cases you missed or which alerts were wrong; use the per-pattern numbers to decide which detector to look at.
+- **Practice only.** Production rounds return 403 and are scored after the deadline.
+- **One request per 10 seconds per token.** Check it now and then (for example, every minute or two); don't poll it in a loop.
+
+| HTTP | Meaning |
+|---|---|
+| 401 | missing or unknown token |
+| 403 | `round_id` is a production round |
+| 404 | unknown `round_id` (only the last 12 rounds are kept) |
+| 429 | less than 10 seconds since your last `/status`; the reply's `retry_after_secs` says how long to wait |
 
 ### How you are scored
 
