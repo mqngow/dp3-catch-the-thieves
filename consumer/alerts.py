@@ -39,6 +39,7 @@ class AlertSender:
         self.last_post = 0.0          # time.time() of the last POST
         self.capped = False           # True after a 429: stop sending
         self.stats = {"read": 0, "posted": 0, "accepted": 0, "duplicates": 0, "dropped": 0}
+        self.by_pattern = {}          # pattern -> posted count
 
     # ---------- HTTP ----------
 
@@ -84,6 +85,9 @@ class AlertSender:
             self.stats["posted"] += len(batch)
             self.stats["accepted"] += reply.get("accepted", 0)
             self.stats["duplicates"] += reply.get("duplicates", 0)
+            for a in batch:
+                pat = a.get("pattern", "unknown")
+                self.by_pattern[pat] = self.by_pattern.get(pat, 0) + 1
         else:
             self.stats["dropped"] += len(batch)
             if r.status_code == 429:
@@ -137,7 +141,8 @@ class AlertSender:
     def summary(self):
         s = self.stats
         return (f"read={s['read']} posted={s['posted']} accepted={s['accepted']} "
-                f"duplicates={s['duplicates']} dropped={s['dropped']} buffered={len(self.buffer)}")
+                f"duplicates={s['duplicates']} dropped={s['dropped']} buffered={len(self.buffer)} "
+                f"by_pattern={self.by_pattern}")
 
     # ---------- Kafka loop ----------
 

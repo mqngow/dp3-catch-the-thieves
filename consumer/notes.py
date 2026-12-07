@@ -94,7 +94,7 @@ class NoteParser:
             "chat_template_kwargs": {"enable_thinking": False},
         }
         self.last_call = time.time()
-        r = self.client.post(LLM_URL, json=body, timeout=30)
+        r = self.client.post(LLM_URL, json=body, timeout=15)
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"] or ""
 
@@ -134,7 +134,7 @@ class NoteParser:
                 error = f"HTTP {e.response.status_code}"
                 if e.response.status_code == 429:
                     time.sleep(5)  # rate limited: back off before the retry
-            except (httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError) as e:
+            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
                 error = repr(e)
         return None, error
 
@@ -208,5 +208,8 @@ class NoteParser:
                     except json.JSONDecodeError:
                         note = None
                     if note and note.get("type") == "cardholder_note":
-                        self.handle(note)
+                        try:
+                            self.handle(note)
+                        except Exception as e:
+                            self.log(f"NOTE {note.get('note_id')} unexpected error: {e!r}")
                 consumer.store_offsets(msg)
