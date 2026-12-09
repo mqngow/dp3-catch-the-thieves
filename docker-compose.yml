@@ -81,8 +81,8 @@ services:
     container_name: producer
     environment:
       KAFKA_BROKER: redpanda:9092
-      WS_HOST: ws://8zbjmo41-data.pods.uvarc.io
-      WS_ENDPOINT: production # change to "production" for your one graded run
+      WS_HOST: ${WS_HOST:-ws://8zbjmo41-data.pods.uvarc.io}
+      WS_ENDPOINT: ${WS_ENDPOINT:-practice} # set to "production" for the graded run
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
     volumes:
       - ./logs:/app/logs # log files survive `docker compose down`
@@ -99,7 +99,7 @@ services:
       KAFKA_BROKER: redpanda:9092
       REDIS_HOST: redis
       REDIS_PORT: "6379"
-      GRADER_URL: http://8zbjmo41-data.pods.uvarc.io
+      GRADER_URL: ${GRADER_URL:-http://8zbjmo41-data.pods.uvarc.io}
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
       STUDENT_ID: ${STUDENT_ID:-} # optional: grader also identifies you by token
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-} # optional: only needed if you use the LLM for pattern 1

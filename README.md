@@ -1,5 +1,46 @@
 # DP3: Catch the Thieves :credit_card:
 
+## How to Run This Stack
+
+This stack implements fraud detection for **Pattern 1 (`impossible_travel`, with optional LLM cardholder-note parsing)**, **Pattern 2 (`card_testing`)**, and **Pattern 3 (`test_then_cashout`)**.
+
+### Components
+- `producer/main.py`: Reads the WebSocket stream and publishes all events losslessly to Kafka topic `swipes` (adding `events_received` onto `EOS`).
+- `consumer/main.py` & `consumer/patterns.py`: Deduplicates swipes in Redis, runs Patterns 1–3 on `event_time` with bounded Redis TTLs and 12-hour simulated-time trimming, and writes alerts (plus an `EOS` marker) to `fraud-alerts`.
+- `consumer/notes.py`: Optional thread (`note-parser` group) calling NVIDIA's LLM API to excuse legitimate shared-card travel.
+- `consumer/alerts.py`: Thread (`alert-sender` group) that batches `POST /alert` requests and sends `POST /submit` after the detector's `EOS` marker arrives.
+
+### Environment Variables
+Set these in your shell (no `.env` file is used):
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `WS_TOKEN` | Yes | — | Auth token for the WebSocket stream and grader (`/alert`, `/submit`) |
+| `NVIDIA_API_KEY` | No | `""` | Free NVIDIA NIM API key for Pattern 1 cardholder-note parsing (skips cleanly if unset) |
+| `STUDENT_ID` | No | `""` | Computing ID included in `/submit` |
+| `WS_HOST` | No | `ws://8zbjmo41-data.pods.uvarc.io` | Override the WebSocket server host |
+| `WS_ENDPOINT` | No | `practice` | Stream endpoint (`practice` or `production`) |
+| `GRADER_URL` | No | `http://8zbjmo41-data.pods.uvarc.io` | Override the grader HTTP base URL |
+
+### Running Cleanly
+Start with a fresh Kafka/Redis state before a round (`docker compose down -v` keeps `./logs`):
+
+```bash
+export WS_TOKEN="<your-token>"
+export NVIDIA_API_KEY="<your-nvidia-key>"   # optional
+# Optional URL overrides:
+# export WS_HOST="ws://your-host"
+# export WS_ENDPOINT="practice"
+# export GRADER_URL="http://your-grader"
+
+docker compose down -v
+docker compose up
+```
+
+Logs (10-second producer/consumer metrics, parsed notes, and the `/submit` response) are written to `logs/`.
+
+---
+
 A server streams a full day of credit card swipes from a fictional city, sped up to about 19 minutes. Hidden in that stream are four kinds of fraud: two you must catch, and two more you can try for extra credit. Your job is to build a pipeline that catches them while the stream is running and reports each one to a grader.
 
 The fraud rules themselves are simple. The hard part is the data: it comes in fast (up to about 480 messages a second), some of it arrives late and out of order, some of it is sent twice, and you can't rewind the stream if you miss something.
