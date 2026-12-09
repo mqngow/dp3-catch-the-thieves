@@ -32,7 +32,8 @@ services:
       - 19092:19092
       - 19644:9644
     healthcheck:
-      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      test:
+        ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -62,22 +63,29 @@ services:
   redis:
     image: redis:8.10.2
     container_name: redis
-    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-ttl"]
+    command:
+      [
+        "redis-server",
+        "--maxmemory",
+        "512mb",
+        "--maxmemory-policy",
+        "volatile-ttl",
+      ]
     ports:
       - 6379:6379
     networks:
       - dp3_network
   producer:
     build: ./producer
-    pull_policy: build   # rebuild on every `docker compose up` so code changes are picked up
+    pull_policy: build # rebuild on every `docker compose up` so code changes are picked up
     container_name: producer
     environment:
       KAFKA_BROKER: redpanda:9092
       WS_HOST: ws://8zbjmo41-data.pods.uvarc.io
-      WS_ENDPOINT: practice   # change to "production" for your one graded run
+      WS_ENDPOINT: production # change to "production" for your one graded run
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
     volumes:
-      - ./logs:/app/logs   # log files survive `docker compose down`
+      - ./logs:/app/logs # log files survive `docker compose down`
     networks:
       - dp3_network
     depends_on:
@@ -85,7 +93,7 @@ services:
         condition: service_healthy
   consumer:
     build: ./consumer
-    pull_policy: build   # rebuild on every `docker compose up` so code changes are picked up
+    pull_policy: build # rebuild on every `docker compose up` so code changes are picked up
     container_name: consumer
     environment:
       KAFKA_BROKER: redpanda:9092
@@ -93,10 +101,10 @@ services:
       REDIS_PORT: "6379"
       GRADER_URL: http://8zbjmo41-data.pods.uvarc.io
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
-      STUDENT_ID: ${STUDENT_ID:-}           # optional: grader also identifies you by token
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}   # optional: only needed if you use the LLM for pattern 1
+      STUDENT_ID: ${STUDENT_ID:-} # optional: grader also identifies you by token
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-} # optional: only needed if you use the LLM for pattern 1
     volumes:
-      - ./logs:/app/logs   # log files survive `docker compose down`
+      - ./logs:/app/logs # log files survive `docker compose down`
     networks:
       - dp3_network
     depends_on:
